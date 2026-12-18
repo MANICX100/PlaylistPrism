@@ -44,23 +44,28 @@ api.runtime.onConnect.addListener((port) => {
   }
 
   async function request(msg) {
-    if (msg.action === "read") {
-      if (!/^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(msg.url))
+    if (msg.action === "read" || msg.action === "watchLater") {
+      const list = msg.action === "watchLater";
+      if (!list && !/^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(msg.url))
         throw Error("Invalid video.");
       try {
         const tab = await api.tabs.create({ active: false, url: "about:blank" });
         worker = tab.id;
         if (stopped) throw Error("Cancelled.");
         await api.tabs.update(worker, { muted: true });
-        await api.tabs.update(worker, { url: msg.url + "&hl=en" });
-        return await deliver(worker, { action: "transcript", url: msg.url });
+        const url = list ? "https://www.youtube.com/playlist?list=WL&hl=en" : msg.url + "&hl=en";
+        await api.tabs.update(worker, { url });
+        return await deliver(
+          worker,
+          list ? { action: "watchLater" } : { action: "transcript", url: msg.url },
+        );
       } finally {
         await closeWorker();
       }
     }
     if (msg.action === "send") {
       if (chat === undefined) {
-        chat = (await api.tabs.create({ url: "about:blank" })).id;
+        chat = (await api.tabs.create({ url: "about:blank", active: !msg.watching })).id;
         await api.tabs.update(chat, { url: "https://chatgpt.com/" });
       }
       return await deliver(chat, msg);

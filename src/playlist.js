@@ -1,7 +1,11 @@
 (() => {
   const api = globalThis.browser ?? chrome;
-  const listId = () =>
-    location.pathname === "/playlist" && new URL(location.href).searchParams.get("list");
+  const playback = () => location.pathname === "/watch";
+  function listId() {
+    const id = new URL(location.href).searchParams.get("list");
+    if (playback()) return id === "WL" ? "watch:WL" : null;
+    return location.pathname === "/playlist" ? id : null;
+  }
   const browse = () => document.querySelector('ytd-browse[page-subtype="playlist"]:not([hidden])');
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   let mounted, job, request, archive;
@@ -54,13 +58,13 @@
     if (archive) control("Save transcripts", save, actions);
   }
 
-  async function enumerate(active, status) {
+  async function enumerate(isCurrent, status) {
     const top = window.scrollY;
     let last = -1,
       unchanged = 0,
       complete = 0;
     try {
-      while (job === active) {
+      while (isCurrent()) {
         const page = browse();
         const rows = [
           ...(page?.querySelectorAll(
@@ -74,7 +78,7 @@
         const count = header?.innerText.match(/([\d,]+) videos?\b/i)?.[1];
         const expected = count ? Number(count.replaceAll(",", "")) : 0;
         const enough = expected && rows.length >= expected;
-        status.textContent = "Loading playlist · " + rows.length + " entries";
+        if (status) status.textContent = "Loading playlist · " + rows.length + " entries";
         unchanged = rows.length === last ? unchanged + 1 : 0;
         last = rows.length;
         if (unchanged > 45)
@@ -99,6 +103,18 @@
     } finally {
       if (mounted === listId()) window.scrollTo({ top, behavior: "instant" });
     }
+  }
+
+  // A watch sidebar can show only a window of the queue. Enumerate the canonical list instead.
+  if (listId() === "WL") {
+    api.runtime.onMessage.addListener((msg, sender, reply) => {
+      if (msg.action !== "watchLater") return;
+      enumerate(() => listId() === "WL").then(
+        (rows) => reply({ rows }),
+        (error) => reply({ error: error.message }),
+      );
+      return true;
+    });
   }
 
   function stop() {
@@ -167,7 +183,11 @@
       actions,
     );
     try {
-      const rows = await enumerate(active, status);
+      const watching = playback();
+      const result = watching ? await ask({ action: "watchLater" }) : null;
+      if (job !== active) return;
+      if (result?.error) throw Error(result.error);
+      const rows = watching ? result.rows : await enumerate(() => job === active, status);
       bar.max = rows.length;
       let failed = 0;
       const cache = new Map();
@@ -199,6 +219,7 @@
           "Sending batch " + (i + 1) + " of " + batches.length + " · Keep both tabs open";
         const result = await ask({
           action: "send",
+          watching,
           batch: batches[i],
           index: i + 1,
           total: batches.length,
@@ -206,7 +227,10 @@
         if (!result.sent) throw Error(result.error || "Check ChatGPT.");
       }
       if (job === active)
-        done("Sent to ChatGPT", rows.length - failed + " transcripts · " + failed + " unavailable");
+        done(
+          watching ? "Sent to a new ChatGPT tab" : "Sent to ChatGPT",
+          rows.length - failed + " transcripts · " + failed + " unavailable",
+        );
     } catch (e) {
       if (job === active) done("Couldn’t finish", e.message);
     } finally {
@@ -214,20 +238,35 @@
     }
   }
 
+  function place() {
+    const queue =
+      playback() &&
+      document.querySelector(
+        "ytd-playlist-panel-renderer:not([hidden]), yt-playlist-panel-view-model:not([hidden])",
+      );
+    panel.classList.toggle("prism-queue", !!queue);
+    if (queue) {
+      if (queue.previousElementSibling !== panel) queue.before(panel);
+    } else if (panel.parentNode !== document.body) document.body.append(panel);
+  }
+
   function mount() {
     const id = listId();
-    if (id === mounted && panel.isConnected) return;
-    stop();
-    mounted = id;
-    panel.remove();
-    reset();
-    if (id) document.body.append(panel);
+    if (id !== mounted) {
+      stop();
+      mounted = id;
+      panel.remove();
+      reset();
+    }
+    if (id) place();
   }
   window.addEventListener("yt-navigate-finish", mount);
+  window.addEventListener("yt-page-data-updated", mount);
   window.addEventListener("popstate", mount);
   window.addEventListener("pagehide", () => {
     stop();
     panel.remove();
+    mounted = null;
     archive = null;
   });
   window.addEventListener("pageshow", mount);

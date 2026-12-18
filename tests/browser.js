@@ -43,6 +43,7 @@ try {
   }
   const messages = [];
   let reads = 0,
+    lists = 0,
     blocked = false;
   await browser.exposeFunction("received", (text) => messages.push(text));
   await browser.route("https://chatgpt.com/**", (route) =>
@@ -69,7 +70,16 @@ try {
   );
   if (!live)
     await browser.route("https://www.youtube.com/**", (route) => {
-      const list = route.request().url().includes("playlist?");
+      const url = new URL(route.request().url());
+      if (url.pathname === "/watch" && url.searchParams.get("list") === "WL")
+        return route.fulfill({
+          contentType: "text/html",
+          body: `<video></video><div id="secondary-inner">
+            <ytd-playlist-panel-renderer id="playlist">Watch Later · only the current video</ytd-playlist-panel-renderer>
+            </div><script>window.pauses=0;document.querySelector("video").pause=()=>window.pauses++</script>`,
+        });
+      const list = url.pathname === "/playlist";
+      if (list) lists++;
       if (!list) reads++;
       if (!list && blocked)
         return route.fulfill({ contentType: "text/html", body: '<form id="captcha-form"></form>' });
@@ -165,6 +175,47 @@ try {
     assert.equal(messages.length, 2);
     assert.equal(browser.pages().length, 1);
     console.log("Cancellation and traffic check passed");
+
+    blocked = false;
+    await page.goto("https://www.youtube.com/watch?v=abcdefghijk&list=WL&index=1");
+    const queue = page.locator("#secondary-inner #playlistprism + #playlist");
+    await queue.waitFor({ timeout: 5000 });
+    const navigate = (url) =>
+      page.evaluate((url) => {
+        history.pushState(null, "", url);
+        window.dispatchEvent(new Event("yt-navigate-finish"));
+      }, url);
+    await navigate("/watch?v=abcdefghijk");
+    assert.equal(await panel.count(), 0);
+    await navigate("/watch?list=WL&v=abcdefghijk");
+    await queue.waitFor({ timeout: 5000 });
+    assert.equal(await panel.count(), 1);
+    const before = reads;
+    const watchStart = performance.now();
+    await panel.locator("button").click();
+    await panel.getByText(/Reading 1/).waitFor({ timeout: 15000 });
+    await navigate("/watch?v=12345678901&list=WL&index=2");
+    await panel.getByText("Sent to a new ChatGPT tab").waitFor({ timeout: 30000 });
+    assert.equal(await page.evaluate(() => window.pauses), 0);
+    assert.equal(lists, 2);
+    assert.equal(reads - before, 2);
+    assert.equal(messages.length, 3);
+    assert.match(messages[2], /First/);
+    assert.match(messages[2], /Second/);
+    assert.match(messages[2], /No accessible video link/);
+    assert.equal(browser.pages().length, 2);
+    console.log("Playback queue passed", Math.round(performance.now() - watchStart), "ms");
+    await browser.pages().at(-1).close();
+    await panel.getByText("Close").click();
+    const opened = browser.waitForEvent("page", { timeout: 5000 });
+    await panel.locator("button").click();
+    const helper = await opened;
+    const closed = helper.waitForEvent("close", { timeout: 5000 });
+    await panel.getByText("Cancel").click();
+    await closed;
+    assert.equal(browser.pages().length, 1);
+    assert.equal(messages.length, 3);
+    console.log("Playback cancellation passed");
   }
 } finally {
   await browser.close();

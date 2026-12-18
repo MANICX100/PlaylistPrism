@@ -21,6 +21,13 @@
 #playlistprism.prism-expanded {
   padding: 20px;
 }
+#playlistprism.prism-queue {
+  position: static;
+  width: fit-content;
+  box-sizing: border-box;
+  max-width: min(352px, 100%);
+  margin: 0 auto 12px;
+}
 #playlistprism strong {
   font-size: 18px;
 }

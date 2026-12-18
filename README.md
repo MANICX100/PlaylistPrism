@@ -13,15 +13,20 @@ Turn a YouTube playlist or [Watch Later](https://www.youtube.com/playlist?list=W
 
 ## Install
 
-1. Download the [Chrome ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.0/PlaylistPrism-chrome.zip) or [Firefox ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.0/PlaylistPrism-firefox.zip) and extract it into a dedicated folder.
-2. **Chrome** — Visit `chrome://extensions`, enable Developer mode, choose **Load unpacked** and select the folder containing `manifest.json`.
+1. Download the [Chrome and Vivaldi ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.1/PlaylistPrism-chrome.zip) or [Firefox ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.1/PlaylistPrism-firefox.zip) and extract it into a dedicated folder.
+2. **Chrome and Vivaldi** — Visit `chrome://extensions` or `vivaldi://extensions`, enable Developer mode, choose **Load unpacked** and select the folder containing `manifest.json`.
 3. **Firefox** — Visit `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `manifest.json`. This unsigned preview must be reloaded after restarting Firefox.
 
 These are desktop browser extensions. No OS-specific installer, companion process, OpenAI API key or API credits are required.
 
 ## Summarize a playlist
 
-Sign in to [ChatGPT](https://chatgpt.com/) and, for Watch Later, YouTube. Open the playlist itself on www.youtube.com and reload it if it was open during installation. Click **✦ Summarize with ChatGPT** at the bottom right. Review the first-use disclosure and choose **Allow and start**. Future clicks start immediately.
+Sign in to [ChatGPT](https://chatgpt.com/) and, for Watch Later, YouTube. Refresh any YouTube tabs that were open during installation. Click **✦ Summarize with ChatGPT** in either location.
+
+- **During Watch Later playback** — Look above the Watch Later queue. If the queue is unavailable, look at the bottom right. PlaylistPrism loads the full Watch Later list in a temporary tab and opens ChatGPT in the background so you can keep watching.
+- **On a playlist page** — Look at the bottom right. This also works on the [Watch Later list](https://www.youtube.com/playlist?list=WL).
+
+Review the first-use disclosure and choose **Allow and start**. Future clicks start immediately.
 
 Keep the playlist and new chat open. The extension scrolls through the list, visits each unique linked video in a temporary muted tab and reads the available timestamped segments from [Show transcript](https://support.google.com/youtube/answer/15930243). Opening videos may affect your watch history. It reuses captions for duplicate entries while keeping their positions. Unavailable entries are marked. If every entry fails, nothing is sent.
 

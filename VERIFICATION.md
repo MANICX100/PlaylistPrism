@@ -1,6 +1,14 @@
 # Preview verification
 
-## Performance
+## Watch Later playback in 0.1.1
+
+Version 0.1.0 showed zero buttons on the playback fixture. Version 0.1.1 showed one. Both Chromium and Firefox exercised direct navigation, leaving and re-entering Watch Later, a video change during collection, a partial sidebar with a longer list, and cancellation while loading the list. The original player received no pause calls. Cancelling closed the temporary tab and sent no new messages. The playback fixture took 6.64 and 6.71 seconds respectively. On a live public YouTube player with a locally simulated Watch Later URL, the button rendered immediately above the playlist panel.
+
+The existing playlist workload took 10.22 seconds before and 10.24 seconds after on Chromium, and 9.44 seconds before and 10.36–10.45 seconds after on Firefox. The test polls at one-second intervals. These individual samples cannot resolve small timing differences. Four cancellations kept Chromium at 44 DOM nodes and 20 listeners after collection, including one additional page-data listener. The helper uses the existing temporary tab owner and closes on completion, cancellation and failure.
+
+For 1, 10 and 100 entries, the unchanged batching code took 0.079, 0.441 and 4.250 ms before and 0.079–0.086, 0.433–0.441 and 4.252–4.550 ms across three runs after. The 100-entry workload processed about 464–496 MB/s. Combined harness peak RSS was 141,296 KiB before and 149,008–156,596 KiB after. The browser scripts changed in this release do not run in that benchmark. Chrome and Firefox ZIPs increased by 513 and 514 bytes to 10,790 and 10,892 bytes. Repeated builds matched.
+
+## Original 0.1.0 performance
 
 This is a new project with no previous release or inherited suite. The comparison below covers the data packaging step. Browser DOM access requires a [content script](https://developer.chrome.com/docs/extensions/develop/concepts/content-scripts). The native candidate was a persistent, optimized Rust process using [serde_json RawValue](https://docs.rs/serde_json/latest/serde_json/value/struct.RawValue.html) to borrow serialized records and avoid reconstructing them. A [native messaging host](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging) would also require local installation and browser registration.
 
@@ -31,4 +39,4 @@ These are local measurements. The benchmark uses Bun as a proxy for the JavaScri
 - The benchmark closes its child input and waits for process exit. Browser tests close the Firefox WebDriver BiDi socket and close the whole temporary context. The packaging script waits for 7-Zip.
 - Browser tests use temporary profiles, simulated lazy loading and two different transcript layouts. They exercise both file and inline handoff, an unavailable row, four cancellations and a traffic check. Both browsers returned to the original tab count after cancellation. Chromium CDP DOM counters after garbage collection were stable across cancellations.
 
-**Audit incomplete.** The browser fixture cannot establish the completeness of every live transcript or model response. A YouTube traffic check stopped the live playlist run. The signed-in flows, extended soak tests, native handle counts, per-component peak memory and allocation traces, every timeout path, and other OSes remain unverified. There is no previous release for regression deltas.
+**Audit incomplete.** The browser fixture cannot establish the completeness of every live transcript or model response. A YouTube traffic check stopped the live playlist run. The signed-in flows, extended soak tests, native handle counts, per-component peak memory and allocation traces, every timeout path, and other OSes remain unverified.
