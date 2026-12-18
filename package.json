@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "scripts": {
+    "test": "bun test",
+    "build": "bun scripts/build.js",
+    "integration": "bun tests/browser.js",
+    "bench": "bun tests/bench.js"
+  },
+  "devDependencies": {
+    "playwright-core": "1.59.1"
+  }
+}

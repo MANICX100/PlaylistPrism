@@ -1,0 +1,171 @@
+import { chromium, firefox } from "playwright-core";
+import { resolve } from "node:path";
+import { strict as assert } from "node:assert";
+const live = process.argv.includes("--live");
+const gecko = process.argv.includes("--firefox");
+const dir = resolve("dist", gecko ? "firefox" : "chrome");
+const port = 20000 + Math.floor(Math.random() * 30000);
+const browser = gecko
+  ? await firefox.launchPersistentContext("", {
+      headless: true,
+      args: ["--remote-debugging-port", String(port)],
+    })
+  : await chromium.launchPersistentContext("", {
+      channel: "chromium",
+      executablePath: process.env.PRISM_CHROME,
+      args: ["--disable-extensions-except=" + dir, "--load-extension=" + dir],
+      headless: true,
+    });
+try {
+  const page = browser.pages()[0];
+  if (gecko) {
+    const socket = new WebSocket("ws://127.0.0.1:" + port + "/session");
+    try {
+      await new Promise((ok, fail) => {
+        socket.onopen = ok;
+        socket.onerror = () => fail(Error("BiDi unavailable"));
+      });
+      for (const [id, method, params] of [
+        [1, "session.new", { capabilities: {} }],
+        [2, "webExtension.install", { extensionData: { type: "path", path: dir } }],
+      ]) {
+        await new Promise((ok, fail) => {
+          socket.onmessage = (event) => {
+            const msg = JSON.parse(event.data);
+            if (msg.id === id) msg.error ? fail(Error(msg.message)) : ok();
+          };
+          socket.send(JSON.stringify({ id, method, params }));
+        });
+      }
+    } finally {
+      socket.close();
+    }
+  }
+  const messages = [];
+  let reads = 0,
+    blocked = false;
+  await browser.exposeFunction("received", (text) => messages.push(text));
+  await browser.route("https://chatgpt.com/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `
+  <form><div contenteditable="true" id="prompt-textarea"></div><input type="file" multiple>
+  <span></span><button type="button" data-testid="send-button">Send</button></form>
+  <script>
+    const box=document.querySelector("#prompt-textarea"), input=document.querySelector("input");
+    input.onchange=()=>document.querySelector("span").textContent=input.files[0].name;
+    document.querySelector("button").onclick=async()=>{
+      await received(box.innerText+"\\n"+(input.files[0]?await input.files[0].text():""));
+      box.textContent="";
+      input.value="";
+      for(const role of ["user","assistant"]) {
+        const el=document.createElement("div");
+        el.dataset.messageAuthorRole=role;
+        document.body.append(el);
+      }
+    };
+  </script>`,
+    }),
+  );
+  if (!live)
+    await browser.route("https://www.youtube.com/**", (route) => {
+      const list = route.request().url().includes("playlist?");
+      if (!list) reads++;
+      if (!list && blocked)
+        return route.fulfill({ contentType: "text/html", body: '<form id="captcha-form"></form>' });
+      const long = "A package called Telescope. ".repeat(2450);
+      const body = list
+        ? `<ytd-browse page-subtype="playlist"><div id="primary">
+      <ytd-playlist-header-renderer>3 videos</ytd-playlist-header-renderer>
+      <ytd-playlist-video-renderer><a id="video-title" href="/watch?v=abcdefghijk">First</a></ytd-playlist-video-renderer>
+      <ytd-continuation-item-renderer></ytd-continuation-item-renderer>
+      <template><yt-lockup-view-model><h3><a href="/watch?v=12345678901">Second</a></h3></yt-lockup-view-model>
+      <ytd-playlist-video-renderer>Private video</ytd-playlist-video-renderer>
+      </template><script>setTimeout(()=>document.querySelector("ytd-continuation-item-renderer").replaceWith(document.querySelector("template").content), 1200)</script>
+      </div></ytd-browse>`
+        : `<button onclick="document.querySelector('template').replaceWith(document.querySelector('template').content)">Show transcript</button>
+       <template><transcript-segment-view-model><span role="text">${reads === 1 ? long : "Test captions"}</span></transcript-segment-view-model>
+       <ytd-transcript-segment-renderer><span class="segment-timestamp">10:00</span><span class="segment-text">End marker</span></ytd-transcript-segment-renderer></template>`;
+      return route.fulfill({ contentType: "text/html", body });
+    });
+  await page.goto(
+    "https://www.youtube.com/playlist?list=" + (live ? "PLZHQObOWTQDNU6R1_67000Dx_ZCJB-3pi" : "WL"),
+    { waitUntil: "domcontentloaded" },
+  );
+  if (live) {
+    await page
+      .getByRole("button", { name: "Reject all" })
+      .first()
+      .click({ timeout: 6000 })
+      .catch(() => {});
+    await page.locator("ytd-browse[page-subtype=playlist]").first().waitFor({ state: "attached" });
+  }
+  const panel = page.locator("#playlistprism");
+  const start = performance.now();
+  await panel.locator("button").click({ timeout: 10000 });
+  await panel.getByText("Allow and start").click({ timeout: 5000 });
+  let last = "";
+  for (let i = 0; i < (live ? 600 : 70); i++) {
+    const status = await panel.innerText();
+    if (status !== last) console.log(status.slice(0, 160));
+    last = status;
+    if (/Close/.test(status)) break;
+    await Bun.sleep(1000);
+  }
+  assert.match(last, /Sent to ChatGPT/);
+  const data = messages.join("\n");
+  if (live) {
+    assert.match(last, /10 transcripts/);
+    assert.ok(data.includes("This is a 3") && data.includes("thank you Lisha"));
+  } else {
+    assert.equal(reads, 2);
+    assert.equal(messages.length, 2);
+    assert.equal(data.match(/Telescope/g).length, 2450);
+    assert.match(messages[0], /attached transcript file/);
+    assert.doesNotMatch(messages[1], /attached transcript file/);
+    assert.equal(data.match(/End marker/g).length, 2);
+    assert.match(data, /No accessible video link/);
+  }
+  assert.equal(browser.pages().length, 2);
+  console.log(
+    "OK",
+    messages.length,
+    "batches",
+    data.length,
+    "characters",
+    Math.round(performance.now() - start),
+    "ms",
+  );
+  if (!live) {
+    await browser.pages().at(-1).close();
+    const cdp = gecko ? null : await browser.newCDPSession(page);
+    const counts = async () => {
+      if (!cdp) return;
+      await cdp.send("HeapProfiler.collectGarbage");
+      console.log(
+        await cdp.send("Memory.getDOMCounters"),
+        (await cdp.send("Runtime.getHeapUsage")).usedSize,
+      );
+    };
+    await counts();
+    for (let i = 0; i < 4; i++) {
+      await panel.getByText("Close").click();
+      await panel.locator("button").click();
+      await panel.getByText(/Reading 1/).waitFor();
+      await panel.getByText("Cancel").click();
+      await Bun.sleep(500);
+      assert.equal(browser.pages().length, 1);
+      await counts();
+    }
+    await cdp?.detach();
+    blocked = true;
+    await panel.getByText("Close").click();
+    await panel.locator("button").click();
+    await panel.getByText(/traffic check/).waitFor({ timeout: 10000 });
+    assert.equal(messages.length, 2);
+    assert.equal(browser.pages().length, 1);
+    console.log("Cancellation and traffic check passed");
+  }
+} finally {
+  await browser.close();
+}

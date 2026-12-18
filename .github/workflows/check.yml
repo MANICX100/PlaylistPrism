@@ -1,0 +1,19 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  extension:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun test
+      - run: bun run build
+      - run: bunx --bun playwright-core install chromium firefox
+      - run: bun tests/browser.js
+      - run: bun tests/browser.js --firefox
+      - run: cargo build --locked --release --manifest-path tests/native/Cargo.toml
+      - run: bun run bench

@@ -1,0 +1,235 @@
+(() => {
+  const api = globalThis.browser ?? chrome;
+  const listId = () =>
+    location.pathname === "/playlist" && new URL(location.href).searchParams.get("list");
+  const browse = () => document.querySelector('ytd-browse[page-subtype="playlist"]:not([hidden])');
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  let mounted, job, request, archive;
+  const panel = document.createElement("aside");
+  panel.id = "playlistprism";
+  panel.setAttribute("aria-label", "PlaylistPrism");
+
+  function element(tag, label, parent = panel) {
+    const el = document.createElement(tag);
+    el.textContent = label;
+    parent.append(el);
+    return el;
+  }
+  function control(label, onClick, parent) {
+    const button = element("button", label, parent);
+    button.type = "button";
+    button.addEventListener("click", (e) => {
+      if (e.isTrusted) onClick();
+    });
+    return button;
+  }
+  function reset() {
+    archive = null;
+    panel.classList.remove("prism-expanded");
+    panel.replaceChildren();
+    const star = control("Summarize with ChatGPT", begin);
+    star.className = "prism-start";
+    star.title = "Read the full transcripts of this playlist with PlaylistPrism";
+  }
+  function card(title, detail) {
+    panel.classList.add("prism-expanded");
+    panel.replaceChildren();
+    element("strong", title);
+    const message = element("p", detail);
+    message.setAttribute("role", "status");
+    return message;
+  }
+  function save() {
+    const href = URL.createObjectURL(new Blob([archive], { type: "text/plain;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.download = "playlistprism.txt";
+    link.href = href;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(href), 10000);
+  }
+  function done(title, detail) {
+    card(title, detail);
+    const actions = element("div", "");
+    control("Close", reset, actions);
+    if (archive) control("Save transcripts", save, actions);
+  }
+
+  async function enumerate(active, status) {
+    const top = window.scrollY;
+    let last = -1,
+      unchanged = 0,
+      complete = 0;
+    try {
+      while (job === active) {
+        const page = browse();
+        const rows = [
+          ...(page?.querySelectorAll(
+            "ytd-playlist-video-renderer, #primary yt-lockup-view-model, #primary ytd-playlist-video-list-renderer ytd-playlist-video-unavailable-renderer",
+          ) || []),
+        ];
+        const more = page?.querySelector(
+          "#primary ytd-continuation-item-renderer, #primary yt-continuation-item-renderer, #primary continuation-item-view-model, #primary yt-continuation-item-view-model",
+        );
+        const header = page?.querySelector("yt-page-header-view-model, ytd-playlist-header-renderer");
+        const count = header?.innerText.match(/([\d,]+) videos?\b/i)?.[1];
+        const expected = count ? Number(count.replaceAll(",", "")) : 0;
+        const enough = expected && rows.length >= expected;
+        status.textContent = "Loading playlist · " + rows.length + " entries";
+        unchanged = rows.length === last ? unchanged + 1 : 0;
+        last = rows.length;
+        if (unchanged > 45)
+          throw Error("Playlist loading stalled. Check sign-in, availability and site access.");
+        if (rows.length && (enough || (!more && !expected))) {
+          if (++complete >= 3 && unchanged >= 2) {
+            return rows.map((row, i) => {
+              const link = row.querySelector(
+                'a#video-title, a[href*="/watch?"], a[href*="/shorts/"], a[href*="/live/"]',
+              );
+              const title = row
+                .querySelector("#video-title, h3, .yt-lockup-metadata-view-model__title")
+                ?.textContent.trim();
+              return Prism.entry(link?.href, title || link?.title, i + 1);
+            });
+          }
+        } else complete = 0;
+        if (!enough) (more || rows.at(-1))?.scrollIntoView({ block: "end", behavior: "instant" });
+        await sleep(400);
+      }
+      throw Error("Cancelled.");
+    } finally {
+      if (mounted === listId()) window.scrollTo({ top, behavior: "instant" });
+    }
+  }
+
+  function stop() {
+    const current = job;
+    job = null;
+    if (current) {
+      clearInterval(current.keepalive);
+      current.port.disconnect();
+      request?.({ error: "Cancelled." });
+      request = null;
+    }
+  }
+
+  async function begin() {
+    if (job || !listId()) return;
+    if (!(await api.storage.local.get("approved")).approved) {
+      card(
+        "Read this playlist?",
+        "PlaylistPrism opens videos in muted tabs, which may affect watch history. It sends titles, links and full captions, including Watch Later entries, to a new chat on ChatGPT.com. Your account limits apply.",
+      );
+      const actions = element("div", "");
+      control("Cancel", reset, actions);
+      control(
+        "Allow and start",
+        async () => {
+          const playlist = mounted;
+          await api.storage.local.set({ approved: true });
+          if (mounted === playlist) begin();
+        },
+        actions,
+      );
+      element("small", "Future clicks send directly. Remove the extension to reset.");
+      return;
+    }
+    if (job || !listId()) return;
+    const status = card("PlaylistPrism", "Loading playlist…");
+    const bar = element("progress", "");
+    const actions = element("div", "");
+    const port = api.runtime.connect({ name: "playlist" });
+    const active = (job = {
+      port,
+      keepalive: setInterval(() => port.postMessage({ action: "ping" }), 15000),
+    });
+    port.onMessage.addListener((result) => {
+      request?.(result);
+      request = null;
+    });
+    port.onDisconnect.addListener(() => {
+      if (job !== active) return;
+      stop();
+      done("Connection lost", "Check extension access or reload YouTube.");
+    });
+    function ask(msg) {
+      return new Promise((resolve, reject) => {
+        if (job !== active) return reject(Error("Cancelled."));
+        request = resolve;
+        port.postMessage(msg);
+      });
+    }
+    control(
+      "Cancel",
+      () => {
+        stop();
+        done("Stopped", "Previously submitted batches remain in ChatGPT.");
+      },
+      actions,
+    );
+    try {
+      const rows = await enumerate(active, status);
+      bar.max = rows.length;
+      let failed = 0;
+      const cache = new Map();
+      for (const row of rows) {
+        status.textContent = "Reading " + row.index + " of " + rows.length + " · " + row.title;
+        const result = !row.url
+          ? { error: "No accessible video link." }
+          : cache.get(row.url) || (await ask({ action: "read", url: row.url }));
+        if (job !== active) return;
+        if (result.blocked) {
+          if (row.index > 1) archive = Prism.batches(rows.slice(0, row.index - 1)).join("");
+          throw Error(result.error + " Nothing was sent.");
+        }
+        if (result.transcript) {
+          cache.set(row.url, result);
+          row.transcript = result.transcript;
+        } else {
+          row.unavailable = result.error || "No captions.";
+          failed++;
+        }
+        bar.value = row.index;
+      }
+      const batches = Prism.batches(rows);
+      archive = batches.map((data, i) => Prism.prompt(i + 1, batches.length) + "\n\n" + data).join("\n");
+      if (failed === rows.length)
+        throw Error("No transcripts were available. Nothing was sent. Save the report for details.");
+      for (let i = 0; i < batches.length; i++) {
+        status.textContent =
+          "Sending batch " + (i + 1) + " of " + batches.length + " · Keep both tabs open";
+        const result = await ask({
+          action: "send",
+          batch: batches[i],
+          index: i + 1,
+          total: batches.length,
+        });
+        if (!result.sent) throw Error(result.error || "Check ChatGPT.");
+      }
+      if (job === active)
+        done("Sent to ChatGPT", rows.length - failed + " transcripts · " + failed + " unavailable");
+    } catch (e) {
+      if (job === active) done("Couldn’t finish", e.message);
+    } finally {
+      if (job === active) stop();
+    }
+  }
+
+  function mount() {
+    const id = listId();
+    if (id === mounted && panel.isConnected) return;
+    stop();
+    mounted = id;
+    panel.remove();
+    reset();
+    if (id) document.body.append(panel);
+  }
+  window.addEventListener("yt-navigate-finish", mount);
+  window.addEventListener("popstate", mount);
+  window.addEventListener("pagehide", () => {
+    stop();
+    panel.remove();
+    archive = null;
+  });
+  window.addEventListener("pageshow", mount);
+  mount();
+})();

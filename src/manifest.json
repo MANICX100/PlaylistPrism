@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "PlaylistPrism",
+  "version": "0.1.0",
+  "description": "Summarize full YouTube playlist and Watch Later transcripts in ChatGPT, comparing viewpoints and identifying software.",
+  "permissions": ["storage"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["transcript.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["core.js", "playlist.js"],
+      "css": ["playlist.css"]
+    },
+    {
+      "matches": ["https://chatgpt.com/*"],
+      "js": ["core.js", "chat.js"]
+    }
+  ]
+}
