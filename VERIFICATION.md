@@ -1,5 +1,17 @@
 # Preview verification
 
+## Live submission in 0.1.3
+
+On a signed-in Vivaldi profile, 0.1.2 uploaded a file but left the prompt blank. ChatGPT added a parenthesised number to the filename on upload completion. The Send button had a submit type and accessible label but lacked the expected ID and test attributes. A first submission exposed a separate prompt issue. The model declined to read the attachment because of the blanket ban on commands.
+
+The release build collected a five-entry Watch Later playlist, replaced the existing download, submitted the prompt with the renamed attachment and received a summary based on its contents. The prompt permits read-only access to the uploaded transcript alone. The regression fixture also exercises a second batch, the new message markers, an unrelated editor and Send button, and a file picker that accepts only media alongside one that accepts documents. Live multi-batch replies and other accounts remain unverified.
+
+The original download had a generated name in this profile. Chromium can [ignore a requested filename when another extension has a filename listener](https://developer.chrome.com/docs/extensions/reference/api/downloads). A temporary listener now suggests the overwrite target only for pending extension blob URLs. The download finally block releases the URL registration and detaches the listener after the last download. Chromium verified listener removal, stable DOM counts of 44 nodes and 20 listeners across cancellations, and no orphaned worker tabs. The rest of the ownership review below still applies.
+
+The unchanged JSONL benchmark ran three times on each version. In-process warm medians for 1, 10 and 100 entries ranged from 0.025–0.028, 0.109–0.125 and 0.697–0.844 ms before and 0.025–0.051, 0.121–0.174 and 0.732–0.946 ms after. The 100-entry throughput ranged from 2.50–3.03 GB/s before and 2.23–2.88 GB/s after. Combined harness peak RSS ranged from 141,564–151,012 KiB before and 141,000–150,700 KiB after. The benchmark excludes download, prompt and DOM code. It cannot attribute timing variation to those changes. Chrome and Firefox ZIPs grew by 434 and 435 bytes to 12,491 and 12,591 bytes. Repeated builds matched.
+
+On the simulated playlist, Chromium took 10.16 s before and 10.15 s after. Firefox took 10.22 s before and 10.24 s after. Playback took 6.64 → 6.73 s and 6.68 → 6.73 s respectively. The post-change harness included the new regression cases. These differences are smaller than the polling intervals. Peak RSS from GNU time for the complete final run was 237,472 KiB on Chromium and 413,940 KiB on Firefox.
+
 ## Automatic download and ChatGPT submission in 0.1.2
 
 On Fedora x64, the previous build stalled at the first batch with a hidden textarea ahead of the visible editor. A fresh ChatGPT visit reached a site check. These tests reproduce failure modes without establishing the exact layout in a signed-in account.
@@ -58,4 +70,4 @@ These are local measurements. The benchmark uses Bun as a proxy for the JavaScri
 - The benchmark closes its child input and waits for process exit. Browser tests close the Firefox WebDriver BiDi socket and close the whole temporary context. The packaging script waits for 7-Zip.
 - Browser tests use temporary profiles, simulated lazy loading and two different transcript layouts. They exercise both file input and paste, an unavailable row, four cancellations and a traffic check. Both browsers returned to the original tab count after cancellation. Chromium CDP DOM counters after garbage collection were stable across cancellations.
 
-**Audit incomplete.** The browser fixture cannot establish the completeness of every live transcript or model response. A YouTube traffic check stopped the live playlist run. The signed-in flows, extended soak tests, native handle counts, per-component peak memory and allocation traces, every timeout path, and other OSes remain unverified.
+**Audit incomplete.** The browser fixture cannot establish the completeness of every live transcript or model response. Extended soak tests, native handle counts, per-component peak memory and allocation traces, every timeout path and all supported browser and OS combinations remain unverified.

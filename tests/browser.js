@@ -79,19 +79,29 @@ try {
       contentType: "text/html",
       body: `
   <textarea id="prompt-textarea" hidden></textarea><input type="file">
-  ${lists === 1 ? '<input type="file" id="upload-files" multiple>' : ""}
-  <form><div class="ProseMirror" contenteditable="true" id="prompt-textarea">${existingDraft ? "My draft" : ""}</div>
-  <span></span><button type="button" disabled data-testid="send-button">Send</button></form>
+  ${lists === 1 ? '<div class="ProseMirror" contenteditable="true">Unrelated editor</div>' : ""}
+  <button type="submit" aria-label="Send" onclick="throw Error('Unrelated send')">Other</button>
+  <form onsubmit="return false">
+  <input type="file" accept="image/*,video/*">
+  ${lists === 1 ? '<input type="file" multiple>' : ""}
+  <div class="ProseMirror" role="textbox" contenteditable="true">${existingDraft ? "My draft" : ""}</div>
+  <span></span><button ${lists === 1 ? 'type="submit" aria-label="Send"' : 'type="button" data-testid="send-button"'} disabled>Send</button></form>
   <script>
-    let box=document.querySelector(".ProseMirror"), file;
-    const input=document.querySelector("#upload-files"), chip=document.querySelector("span"),
-      button=document.querySelector("button");
+    let box=document.querySelector("form .ProseMirror"), file;
+    const input=document.querySelector("input[multiple]"), chip=document.querySelector("span"),
+      button=document.querySelector("form button");
     function attach(f) {
       file=f;
       chip.title=file.name;
       chip.setAttribute("role","progressbar");
       box.replaceWith(box=box.cloneNode());
-      setTimeout(()=>chip.removeAttribute("role"),250);
+      setTimeout(()=>{
+        if(input) {
+          chip.title="";
+          chip.textContent=file.name.replace(".txt","(3).txt");
+        }
+        chip.removeAttribute("role");
+      },250);
     }
     if(input) input.onchange=()=>attach(input.files[0]);
     document.addEventListener("paste", e=>{
@@ -106,11 +116,17 @@ try {
       await received(box.innerText,file.name,await file.text());
       box.textContent="";
       chip.title="";
+      chip.textContent="";
       button.disabled=true;
       if(input) input.value="";
       for(const role of ["user","assistant"]) {
         const el=document.createElement("div");
-        el.dataset.messageAuthorRole=role;
+        if(!input) el.dataset.messageAuthorRole=role;
+        else if(role==="user") el.dataset.userMessageBubble="true";
+        else {
+          el.dataset.chatgptAssistantResponse="";
+          el.dataset.finalResponse="";
+        }
         document.body.append(el);
       }
     };
@@ -185,8 +201,9 @@ try {
     assert.equal(reads, 2);
     assert.equal(messages.length, 2);
     assert.equal(data.match(/Telescope/g).length, 2450);
-    assert.match(messages[0], /attached transcript file/);
-    assert.match(messages[1], /attached transcript file/);
+    assert.ok(
+      messages.every((message) => message.includes("Read the attached file as plain text")),
+    );
     assert.ok(messages.every((message) => message.startsWith("Summarise")));
     assert.deepEqual(
       files.map((f) => f.name),
@@ -195,6 +212,13 @@ try {
     assert.match(last, /Saved playlistprism.txt/);
     assert.equal(await Bun.file(transcript).text(), files.map((f) => f.contents).join(""));
     assert.deepEqual(await readdir(downloads), ["playlistprism.txt"]);
+    if (!gecko)
+      assert.equal(
+        await browser
+          .serviceWorkers()[0]
+          .evaluate(() => chrome.downloads.onDeterminingFilename.hasListeners()),
+        false,
+      );
     assert.equal(data.match(/End marker/g).length, 2);
     assert.match(data, /No accessible video link/);
   }

@@ -1,29 +1,38 @@
 // Each job is owned by a port in the initiating playlist document.
 const api = globalThis.browser ?? chrome;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const target = { filename: "playlistprism.txt", conflictAction: "overwrite" };
+const pending = new Set();
+function chooseName(item, suggest) {
+  if (pending.has(item.url)) suggest(target);
+  else suggest();
+}
 
 // Firefox can receive a Blob but needs an extension URL. Chromium's service
 // worker cannot create blob URLs, so the initiating document owns its URL.
 async function download({ blob, url }) {
   if (blob instanceof Blob) url = URL.createObjectURL(blob);
   else if (!url?.startsWith("blob:https://www.youtube.com/")) throw Error("Invalid download.");
+  // Another filename listener can cause Chromium to ignore download().filename.
+  // Only suggest a name for our own pending blob URLs.
+  const names = api.downloads.onDeterminingFilename;
   try {
-    const id = await api.downloads.download({
-      url,
-      filename: "playlistprism.txt",
-      conflictAction: "overwrite",
-      saveAs: false,
-    });
+    if (!pending.size) names?.addListener(chooseName);
+    pending.add(url);
+    const id = await api.downloads.download({ url, ...target, saveAs: false });
     // download() only acknowledges the start. Keep the URL alive until completion.
     const deadline = Date.now() + 15000;
     do {
       const [item] = await api.downloads.search({ id });
-      if (item?.state === "complete") return { saved: true };
+      if (item?.state === "complete")
+        return { saved: item.filename.split(/[\\/]/).pop() === target.filename };
       if (item?.state !== "in_progress") break;
       await sleep(100);
     } while (Date.now() < deadline);
     return { saved: false };
   } finally {
+    pending.delete(url);
+    if (!pending.size) names?.removeListener(chooseName);
     if (blob instanceof Blob) URL.revokeObjectURL(url);
   }
 }

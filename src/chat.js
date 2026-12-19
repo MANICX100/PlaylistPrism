@@ -1,17 +1,25 @@
 (() => {
   const api = globalThis.browser ?? chrome;
-  const visible = (selector) =>
-    [...document.querySelectorAll(selector)].find((el) => el.getClientRects().length);
+  const visible = (selector, root = document) =>
+    [...root.querySelectorAll(selector)].find((el) => el.getClientRects().length);
   const editor = () =>
+    visible('form .ProseMirror[contenteditable="true"]') ||
     visible('#prompt-textarea[contenteditable="true"], .ProseMirror[contenteditable="true"]') ||
     visible('textarea#prompt-textarea:enabled, textarea[name="prompt-textarea"]:enabled');
-  const sendButton = () =>
+  const sendButton = (box) =>
+    visible('button[type="submit"][aria-label="Send"]', box.closest("form") || box) ||
     visible('button[data-testid="send-button"], button[aria-label="Send prompt"]') ||
     visible('button#composer-submit-button:not([data-testid]):not([aria-label*="voice" i])');
   const busy = () =>
-    visible('button[data-testid="stop-button"], button[aria-label="Stop streaming"]');
+    visible(
+      'button[data-testid="stop-button"], button[aria-label="Stop streaming"], form button[aria-label="Stop"]',
+    );
   const messages = (role) =>
-    document.querySelectorAll('[data-message-author-role="' + role + '"]').length;
+    document.querySelectorAll(
+      role === "user"
+        ? '[data-user-message-bubble="true"]'
+        : "[data-chatgpt-assistant-response][data-final-response]",
+    ).length || document.querySelectorAll('[data-message-author-role="' + role + '"]').length;
   const draft = (box) => (box.value ?? box.innerText).trim();
   let cancelled = false,
     conversation,
@@ -62,18 +70,17 @@
     );
   }
 
-  function attached(box, name) {
+  function attachmentPresent(box, pattern) {
     const area =
-      box.closest("#thread-bottom-container") ||
       box.closest("form") ||
+      box.closest("#thread-bottom-container") ||
       box.closest('[data-testid="composer"], #composer-background') ||
       box.parentElement.parentElement;
-    // File chips can split the basename and extension, or expose only a title.
-    return (
-      (area.textContent.includes(name) ||
-        area.querySelector(`[title*="${name}"], [aria-label*="${name}"]`)) &&
-      !area.querySelector('[role="progressbar"], [aria-busy="true"]')
-    );
+    if (area.querySelector('[role="progressbar"], [aria-busy="true"]')) return false;
+    if (pattern.test(area.textContent)) return true;
+    return [
+      ...area.querySelectorAll('[title*="playlistprism"], [aria-label*="playlistprism"]'),
+    ].some((el) => pattern.test(el.title) || pattern.test(el.getAttribute("aria-label")));
   }
 
   async function send({ batch, index, total }) {
@@ -94,8 +101,12 @@
       throw Error("ChatGPT already has a draft or conversation. Left it untouched.");
     const before = messages("user"),
       replies = messages("assistant");
-    const name = total === 1 ? "playlistprism.txt" : "playlistprism-" + index + ".txt";
-    const file = new File([batch], name, { type: "text/plain" });
+    const stem = total === 1 ? "playlistprism" : "playlistprism-" + index;
+    // ChatGPT renames an uploaded file to e.g. playlistprism(3).txt on completion.
+    const pattern = new RegExp(stem + String.raw`(?: ?\(\d+\))?\.txt`);
+    if (attachmentPresent(box, pattern))
+      throw Error("ChatGPT already has a transcript attached. Left it untouched.");
+    const file = new File([batch], stem + ".txt", { type: "text/plain" });
     const input = fileInput(box);
     if (input) {
       const transfer = new DataTransfer();
@@ -110,18 +121,18 @@
     box = await waitFor(
       () => {
         const current = editor();
-        return current && attached(current, name) && current;
+        return current && attachmentPresent(current, pattern) && current;
       },
       90000,
       "ChatGPT did not confirm the attachment. Check sign-in and upload limits.",
     );
     if (cancelled || draft(box) || location.pathname !== path || messages("user") !== before)
       throw Error("The composer changed. Check the draft.");
-    const text = Prism.prompt(index, total) + "\nRead the complete attached transcript file.";
+    const text = Prism.prompt(index, total);
     insert(box, text);
     const button = await waitFor(
       () => {
-        const b = sendButton();
+        const b = sendButton(box);
         return b && !b.disabled && b.getAttribute("aria-disabled") !== "true" && !busy() && b;
       },
       30000,
@@ -130,7 +141,7 @@
     const normalized = (s) => s.replace(/\s+/g, " ").trim();
     if (
       normalized(draft(box)) !== normalized(text) ||
-      !attached(box, name) ||
+      !attachmentPresent(box, pattern) ||
       editor() !== box ||
       messages("user") !== before ||
       location.pathname !== path

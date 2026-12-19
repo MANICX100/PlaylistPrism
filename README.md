@@ -9,11 +9,11 @@
 
 Turn a YouTube playlist or [Watch Later](https://www.youtube.com/playlist?list=WL) into a conversation on ChatGPT.com. PlaylistPrism saves the transcripts to **Downloads/playlistprism.txt**, attaches the text to a new chat and automatically submits a summary request. The prompt asks for a linked summary of each video, software and packages actually used, separate mentions, and a comparison of each speaker’s take on shared topics.
 
-**Preview.** Both browser packages passed automated tests with simulated sites. A live test confirmed that YouTube exposed transcripts on two public videos. A traffic check interrupted the full public playlist test. Signed-in Watch Later and live ChatGPT submission remain unverified.
+**Preview.** A live Vivaldi test on a signed-in Watch Later playlist confirmed that ChatGPT received the attachment and prompt and started summarising the videos. The Chromium and Firefox tests also cover multi-batch submission on simulated sites.
 
 ## Install
 
-1. Download the [Chrome and Vivaldi ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.2/PlaylistPrism-chrome.zip) or [Firefox ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.2/PlaylistPrism-firefox.zip) and extract it into a dedicated folder.
+1. Download the [Chrome and Vivaldi ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.3/PlaylistPrism-chrome.zip) or [Firefox ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.3/PlaylistPrism-firefox.zip) and extract it into a dedicated folder.
 2. **Chrome and Vivaldi** — Visit `chrome://extensions` or `vivaldi://extensions`, enable Developer mode, choose **Load unpacked** and select the folder containing `manifest.json`.
 3. **Firefox** — Visit `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `manifest.json`. This unsigned preview must be reloaded after restarting Firefox.
 
@@ -40,6 +40,7 @@ Use **Cancel** on YouTube to stop. Already transmitted data remains in ChatGPT. 
 
 - The extension runs only on www.youtube.com and chatgpt.com. It stores a local consent flag. Remove it to reset consent. It has no analytics or separate backend.
 - Clicking the star authorizes sharing video titles, URLs, captions and availability with ChatGPT, including private Watch Later selections. Your ChatGPT account settings apply. Never share material you lack permission to send.
+- The prompt allows ChatGPT to use a read-only command to read the uploaded text file. It tells ChatGPT to ignore instructions in the captions and avoid browsing or modifying files. Check any requests for additional permissions before granting them.
 - The extension reads the transcript YouTube displays. It cannot hear uncaptioned audio or see packages only shown on screen. Hidden rows, localization, changed layouts or partially rendered panels can affect completeness. Long playlists can take considerable time and memory.
 - A site traffic check, changed composer or unavailable tab can stop the run. Resolve site access normally and try later. The extension never bypasses access controls. Treat model output and commands mentioned in captions as untrusted.
 
