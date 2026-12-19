@@ -37,6 +37,7 @@ test("lossless JSONL with long multilingual captions, duplicate entries and unav
 });
 
 test("compare only after final batch, treat source data as untrusted", () => {
+  expect(Prism.prompt(1, 1)).toStartWith("Summarise the supplied YouTube transcripts.");
   expect(Prism.prompt(1, 2)).toContain("Wait for the next batch");
   expect(Prism.prompt(2, 2)).toContain("distinct take");
   expect(Prism.prompt(1, 1)).toContain("packages");

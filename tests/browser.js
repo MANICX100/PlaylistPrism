@@ -1,23 +1,45 @@
 import { chromium, firefox } from "playwright-core";
 import { resolve } from "node:path";
+import { mkdtemp, mkdir, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { strict as assert } from "node:assert";
 const live = process.argv.includes("--live");
 const gecko = process.argv.includes("--firefox");
 const dir = resolve("dist", gecko ? "firefox" : "chrome");
 const port = 20000 + Math.floor(Math.random() * 30000);
-const browser = gecko
-  ? await firefox.launchPersistentContext("", {
-      headless: true,
-      args: ["--remote-debugging-port", String(port)],
-    })
-  : await chromium.launchPersistentContext("", {
-      channel: "chromium",
-      executablePath: process.env.PRISM_CHROME,
-      args: ["--disable-extensions-except=" + dir, "--load-extension=" + dir],
-      headless: true,
-    });
+const temp = await mkdtemp(resolve(tmpdir(), "playlistprism-"));
+const downloads = resolve(temp, "downloads");
+const transcript = resolve(downloads, "playlistprism.txt");
+const profile = resolve(temp, "profile");
+let browser;
 try {
-  const page = browser.pages()[0];
+  await mkdir(downloads);
+  await Bun.write(transcript, "previous download");
+  if (!gecko) {
+    await Bun.write(
+      resolve(profile, "Default", "Preferences"),
+      JSON.stringify({ download: { default_directory: downloads } }),
+    );
+  }
+  browser = gecko
+    ? await firefox.launchPersistentContext("", {
+        headless: true,
+        firefoxUserPrefs: { "browser.download.folderList": 2, "browser.download.dir": downloads },
+        args: ["--remote-debugging-port", String(port)],
+      })
+    : await chromium.launchPersistentContext(profile, {
+        channel: "chromium",
+        executablePath: process.env.PRISM_CHROME,
+        args: ["--disable-extensions-except=" + dir, "--load-extension=" + dir],
+        headless: true,
+      });
+  const page = browser.pages()[0] || (await browser.newPage());
+  if (!gecko) {
+    // Playwright's default download handler assigns GUIDs and bypasses overwrite.
+    const cdp = await browser.newCDPSession(page);
+    await cdp.send("Browser.setDownloadBehavior", { behavior: "default" });
+    await cdp.detach();
+  }
   if (gecko) {
     const socket = new WebSocket("ws://127.0.0.1:" + port + "/session");
     try {
@@ -42,23 +64,50 @@ try {
     }
   }
   const messages = [];
+  const files = [];
   let reads = 0,
     lists = 0,
-    blocked = false;
-  await browser.exposeFunction("received", (text) => messages.push(text));
+    blocked = false,
+    unavailable = false,
+    existingDraft = false;
+  await browser.exposeFunction("received", (text, name, contents) => {
+    messages.push(text + "\n" + contents);
+    files.push({ name, contents });
+  });
   await browser.route("https://chatgpt.com/**", (route) =>
     route.fulfill({
       contentType: "text/html",
       body: `
-  <form><div contenteditable="true" id="prompt-textarea"></div><input type="file" multiple>
-  <span></span><button type="button" data-testid="send-button">Send</button></form>
+  <textarea id="prompt-textarea" hidden></textarea><input type="file">
+  ${lists === 1 ? '<input type="file" id="upload-files" multiple>' : ""}
+  <form><div class="ProseMirror" contenteditable="true" id="prompt-textarea">${existingDraft ? "My draft" : ""}</div>
+  <span></span><button type="button" disabled data-testid="send-button">Send</button></form>
   <script>
-    const box=document.querySelector("#prompt-textarea"), input=document.querySelector("input");
-    input.onchange=()=>document.querySelector("span").textContent=input.files[0].name;
-    document.querySelector("button").onclick=async()=>{
-      await received(box.innerText+"\\n"+(input.files[0]?await input.files[0].text():""));
+    let box=document.querySelector(".ProseMirror"), file;
+    const input=document.querySelector("#upload-files"), chip=document.querySelector("span"),
+      button=document.querySelector("button");
+    function attach(f) {
+      file=f;
+      chip.title=file.name;
+      chip.setAttribute("role","progressbar");
+      box.replaceWith(box=box.cloneNode());
+      setTimeout(()=>chip.removeAttribute("role"),250);
+    }
+    if(input) input.onchange=()=>attach(input.files[0]);
+    document.addEventListener("paste", e=>{
+      e.preventDefault();
+      if(e.clipboardData.files.length) attach(e.clipboardData.files[0]);
+      else {
+        box.innerText=e.clipboardData.getData("text/plain");
+        if(!chip.hasAttribute("role")) button.disabled=false;
+      }
+    });
+    button.onclick=async()=>{
+      await received(box.innerText,file.name,await file.text());
       box.textContent="";
-      input.value="";
+      chip.title="";
+      button.disabled=true;
+      if(input) input.value="";
       for(const role of ["user","assistant"]) {
         const el=document.createElement("div");
         el.dataset.messageAuthorRole=role;
@@ -83,6 +132,11 @@ try {
       if (!list) reads++;
       if (!list && blocked)
         return route.fulfill({ contentType: "text/html", body: '<form id="captcha-form"></form>' });
+      if (!list && unavailable)
+        return route.fulfill({
+          contentType: "text/html",
+          body: "<ytd-player-error-message-renderer></ytd-player-error-message-renderer>",
+        });
       const long = "A package called Telescope. ".repeat(2450);
       const body = list
         ? `<ytd-browse page-subtype="playlist"><div id="primary">
@@ -132,7 +186,15 @@ try {
     assert.equal(messages.length, 2);
     assert.equal(data.match(/Telescope/g).length, 2450);
     assert.match(messages[0], /attached transcript file/);
-    assert.doesNotMatch(messages[1], /attached transcript file/);
+    assert.match(messages[1], /attached transcript file/);
+    assert.ok(messages.every((message) => message.startsWith("Summarise")));
+    assert.deepEqual(
+      files.map((f) => f.name),
+      ["playlistprism-1.txt", "playlistprism-2.txt"],
+    );
+    assert.match(last, /Saved playlistprism.txt/);
+    assert.equal(await Bun.file(transcript).text(), files.map((f) => f.contents).join(""));
+    assert.deepEqual(await readdir(downloads), ["playlistprism.txt"]);
     assert.equal(data.match(/End marker/g).length, 2);
     assert.match(data, /No accessible video link/);
   }
@@ -174,6 +236,7 @@ try {
     await panel.getByText(/traffic check/).waitFor({ timeout: 10000 });
     assert.equal(messages.length, 2);
     assert.equal(browser.pages().length, 1);
+    assert.equal(await Bun.file(transcript).text(), files.map((f) => f.contents).join(""));
     console.log("Cancellation and traffic check passed");
 
     blocked = false;
@@ -203,6 +266,9 @@ try {
     assert.match(messages[2], /First/);
     assert.match(messages[2], /Second/);
     assert.match(messages[2], /No accessible video link/);
+    assert.equal(files[2].name, "playlistprism.txt");
+    assert.equal(await Bun.file(transcript).text(), files[2].contents);
+    assert.deepEqual(await readdir(downloads), ["playlistprism.txt"]);
     assert.equal(browser.pages().length, 2);
     console.log("Playback queue passed", Math.round(performance.now() - watchStart), "ms");
     await browser.pages().at(-1).close();
@@ -216,7 +282,26 @@ try {
     assert.equal(browser.pages().length, 1);
     assert.equal(messages.length, 3);
     console.log("Playback cancellation passed");
+
+    unavailable = true;
+    await panel.getByText("Close").click();
+    await panel.locator("button").click();
+    await panel.getByText(/No transcripts were available/).waitFor();
+    assert.equal(browser.pages().length, 1);
+    assert.equal(await Bun.file(transcript).text(), files[2].contents);
+
+    unavailable = false;
+    existingDraft = true;
+    await Bun.write(transcript, "old transcript");
+    await panel.getByText("Close").click();
+    await panel.locator("button").click();
+    await panel.getByText(/already has a draft/).waitFor();
+    assert.equal(messages.length, 3);
+    assert.equal(await browser.pages().at(-1).locator(".ProseMirror").innerText(), "My draft");
+    assert.equal(await Bun.file(transcript).text(), files[2].contents);
+    console.log("Empty collection and existing draft passed");
   }
 } finally {
-  await browser.close();
+  await browser?.close();
+  await rm(temp, { recursive: true, force: true });
 }

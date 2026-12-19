@@ -1,5 +1,24 @@
 # Preview verification
 
+## Automatic download and ChatGPT submission in 0.1.2
+
+On Fedora x64, the previous build stalled at the first batch with a hidden textarea ahead of the visible editor. A fresh ChatGPT visit reached a site check. These tests reproduce failure modes without establishing the exact layout in a signed-in account.
+
+The expanded Chromium and Firefox fixtures use real extension downloads in temporary folders. They check that the old file is replaced without a numbered duplicate, that its text equals the concatenated uploads and that each submission starts with a summary request. They cover an unrelated file picker, a hidden textarea, a replaced editor, an attachment identified by its title, delayed upload completion, file paste, a short playlist, multipart captions, cancellation, blocked collection and a pre-existing draft. The Vivaldi executable also passed with its custom UI disabled. The normal Vivaldi UI and live signed-in flows remain unverified.
+
+The automatic download uses the [downloads API](https://developer.chrome.com/docs/extensions/reference/api/downloads) with [overwrite](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/downloads/FilenameConflictAction). Chromium's initiating tab releases its blob URL in a finally block. Firefox creates and releases the URL in the extension background script. The completion check has a 15-second polling limit. The manual copy only builds a second string on demand. No extra persistent event handlers, processes or sockets were added. A separate Chromium run injected a download error and cancelled during an upload. The previous file survived, the panel reported the problem and no message was sent. Four consecutive cancellations left 44 nodes and 20 listeners after garbage collection, as in 0.1.1.
+
+The unchanged JSONL benchmark used Bun 1.5.0 and rustc 1.100.1 on an i9-14900KS. Across three runs of the commands below, warm medians for 1, 10 and 100 entries ranged from 0.023–0.027, 0.061–0.123 and 0.700–0.816 ms before and 0.026–0.034, 0.084–0.120 and 0.724–0.768 ms after. Throughput for 100 entries ranged from 2.59–3.02 GB/s before and 2.75–2.92 GB/s after. Combined harness peak RSS ranged from 138,084–145,264 KiB before and 146,576–149,564 KiB after. This benchmark does not call the changed browser code or prompt. The Rust comparator took 4.67–4.92 ms warm for 100 entries after the change, including transfer. The existing browser implementation remains faster and needs no native host.
+
+Two runs of the original simulated sites on each build used the same playlist and playback inputs. The updated harness isolated downloads and expected both batches as files. Times include the one-second playlist status polling interval. Differences of tens of milliseconds are inconclusive.
+
+| Browser | Playlist before → after (s) | Playback before → after (s) | Peak RSS before → after (KiB, GNU time) |
+|---|---|---|---|
+| Chromium | 9.13–9.14 → 9.14–9.16 | 6.70 → 6.66–6.67 | 232,756–232,872 → 235,416–235,496 |
+| Firefox | 9.24–9.27 → 9.25–9.28 | 6.76–6.79 → 6.74–6.79 | 409,680–411,428 → 413,180–414,284 |
+
+Chrome and Firefox ZIPs grew by 1,267 and 1,264 bytes to 12,057 and 12,156 bytes. Two builds produced matching digests. The audit remains incomplete for allocation traces, long runs, handle counts, all timeout paths and live account behavior.
+
 ## Watch Later playback in 0.1.1
 
 Version 0.1.0 showed zero buttons on the playback fixture. Version 0.1.1 showed one. Both Chromium and Firefox exercised direct navigation, leaving and re-entering Watch Later, a video change during collection, a partial sidebar with a longer list, and cancellation while loading the list. The original player received no pause calls. Cancelling closed the temporary tab and sent no new messages. The playback fixture took 6.64 and 6.71 seconds respectively. On a live public YouTube player with a locally simulated Watch Later URL, the button rendered immediately above the playlist panel.
@@ -33,10 +52,10 @@ These are local measurements. The benchmark uses Bun as a proxy for the JavaScri
 
 ## Resource review and coverage
 
-- `playlist.js` owns the initiating port, progress state, active-job interval and in-memory archive. Completing, cancelling or leaving the playlist ends the job. Closing the result clears the archive. Download URLs are revoked after ten seconds.
+- `playlist.js` owns the initiating port, progress state, active-job interval and in-memory archive. Completing, cancelling or leaving the playlist ends the job. Closing the result clears the archive. Manual download URLs are revoked after ten seconds.
 - `background.js` owns a single temporary tab per job. It closes the tab in a finally block and on disconnect. The conversation belongs to the user and stays open.
 - `transcript.js` bounds waiting for a stable transcript and removes the media listener. `chat.js` checks cancellation and time limits during composer, upload and reply waits. `core.js` retains no per-job state. No extension code opens sockets or spawns native processes.
 - The benchmark closes its child input and waits for process exit. Browser tests close the Firefox WebDriver BiDi socket and close the whole temporary context. The packaging script waits for 7-Zip.
-- Browser tests use temporary profiles, simulated lazy loading and two different transcript layouts. They exercise both file and inline handoff, an unavailable row, four cancellations and a traffic check. Both browsers returned to the original tab count after cancellation. Chromium CDP DOM counters after garbage collection were stable across cancellations.
+- Browser tests use temporary profiles, simulated lazy loading and two different transcript layouts. They exercise both file input and paste, an unavailable row, four cancellations and a traffic check. Both browsers returned to the original tab count after cancellation. Chromium CDP DOM counters after garbage collection were stable across cancellations.
 
 **Audit incomplete.** The browser fixture cannot establish the completeness of every live transcript or model response. A YouTube traffic check stopped the live playlist run. The signed-in flows, extended soak tests, native handle counts, per-component peak memory and allocation traces, every timeout path, and other OSes remain unverified.

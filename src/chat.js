@@ -1,11 +1,15 @@
 (() => {
   const api = globalThis.browser ?? chrome;
+  const visible = (selector) =>
+    [...document.querySelectorAll(selector)].find((el) => el.getClientRects().length);
   const editor = () =>
-    document.querySelector('#prompt-textarea[contenteditable="true"], textarea#prompt-textarea');
+    visible('#prompt-textarea[contenteditable="true"], .ProseMirror[contenteditable="true"]') ||
+    visible('textarea#prompt-textarea:enabled, textarea[name="prompt-textarea"]:enabled');
   const sendButton = () =>
-    document.querySelector('button[data-testid="send-button"], button#composer-submit-button');
+    visible('button[data-testid="send-button"], button[aria-label="Send prompt"]') ||
+    visible('button#composer-submit-button:not([data-testid]):not([aria-label*="voice" i])');
   const busy = () =>
-    document.querySelector('button[data-testid="stop-button"], button[aria-label="Stop streaming"]');
+    visible('button[data-testid="stop-button"], button[aria-label="Stop streaming"]');
   const messages = (role) =>
     document.querySelectorAll('[data-message-author-role="' + role + '"]').length;
   const draft = (box) => (box.value ?? box.innerText).trim();
@@ -19,53 +23,101 @@
       if (cancelled) throw Error("Cancelled.");
       const value = predicate();
       if (value) return value;
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await new Promise((resolve) => setTimeout(resolve, 250));
     } while (Date.now() < deadline);
     throw Error(failure);
   }
 
-  function insert(box, text) {
+  function paste(box, data) {
     box.focus();
+    const event = new ClipboardEvent("paste", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: new DataTransfer(),
+    });
+    // Firefox hides extension-owned transfer items from the page. Give the
+    // page only the payload it would receive through a normal paste.
+    const clipboard = event.wrappedJSObject?.clipboardData || event.clipboardData;
+    if (typeof data === "string") clipboard.setData("text/plain", data);
+    else clipboard.items.add(event.wrappedJSObject ? cloneInto(data, window) : data);
+    return box.dispatchEvent(event);
+  }
+
+  function insert(box, text) {
     if (box.tagName === "TEXTAREA") {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(box, text);
       box.dispatchEvent(new Event("input", { bubbles: true }));
     } else {
-      document.execCommand("insertText", false, text);
+      // ProseMirror handles pasted text through its own editor state.
+      if (paste(box, text) && !draft(box)) document.execCommand("insertText", false, text);
     }
   }
 
+  function fileInput(box) {
+    const input = document.querySelector('input#upload-files[type="file"]:enabled');
+    if (input) return input;
+    const root = box.closest("form") || document;
+    return [...root.querySelectorAll('input[type="file"]:enabled')].find(
+      (el) => !el.accept || /text\/(plain|\*)|\.txt|\*\/\*/i.test(el.accept),
+    );
+  }
+
+  function attached(box, name) {
+    const area =
+      box.closest("#thread-bottom-container") ||
+      box.closest("form") ||
+      box.closest('[data-testid="composer"], #composer-background') ||
+      box.parentElement.parentElement;
+    // File chips can split the basename and extension, or expose only a title.
+    return (
+      (area.textContent.includes(name) ||
+        area.querySelector(`[title*="${name}"], [aria-label*="${name}"]`)) &&
+      !area.querySelector('[role="progressbar"], [aria-busy="true"]')
+    );
+  }
+
   async function send({ batch, index, total }) {
-    const box = await waitFor(editor, 60000, "Sign in to ChatGPT and try again.");
-    const root = box.closest("form") || box.parentElement.parentElement;
-    if (index !== next || (conversation && location.pathname !== conversation))
+    // A temporary textarea can be replaced while ChatGPT starts up.
+    const fallbackAt = Date.now() + 1500;
+    let box = await waitFor(
+      () => {
+        const current = editor();
+        if (current?.tagName !== "TEXTAREA" || Date.now() >= fallbackAt) return current;
+      },
+      60000,
+      "Sign in to ChatGPT and try again.",
+    );
+    const path = location.pathname;
+    if (index !== next || (conversation && path !== conversation))
       throw Error("The ChatGPT conversation changed. No more batches will be sent.");
-    if (draft(box) || busy() || (index === 1 && (location.pathname !== "/" || messages("user"))))
+    if (draft(box) || busy() || (index === 1 && (path !== "/" || messages("user"))))
       throw Error("ChatGPT already has a draft or conversation. Left it untouched.");
     const before = messages("user"),
       replies = messages("assistant");
-    let text = Prism.prompt(index, total);
-    // Plain text avoids consuming upload quota for small jobs.
-    const fileInput = [...document.querySelectorAll('input[type="file"]')].find(
-      (input) => !input.accept || /text\/plain|\.txt|\*\/\*/.test(input.accept),
-    );
-    let name;
-    if (batch.length > 12000 && fileInput) {
-      name = "playlistprism-" + index + ".txt";
+    const name = total === 1 ? "playlistprism.txt" : "playlistprism-" + index + ".txt";
+    const file = new File([batch], name, { type: "text/plain" });
+    const input = fileInput(box);
+    if (input) {
       const transfer = new DataTransfer();
-      transfer.items.add(new File([batch], name, { type: "text/plain" }));
-      fileInput.files = transfer.files;
-      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
-      await waitFor(
-        () => root.textContent.includes(name) && !root.querySelector('[role="progressbar"]'),
-        90000,
-        "ChatGPT did not confirm the attachment. Check upload limits.",
-      );
-      text += "\nRead the complete attached transcript file.";
+      transfer.items.add(file);
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
     } else {
-      text += "\n\n" + batch;
+      paste(box, file);
     }
-    if (cancelled || !box.isConnected || draft(box))
+    // Uploads can remount the composer. Read the current editor and chip together.
+    box = await waitFor(
+      () => {
+        const current = editor();
+        return current && attached(current, name) && current;
+      },
+      90000,
+      "ChatGPT did not confirm the attachment. Check sign-in and upload limits.",
+    );
+    if (cancelled || draft(box) || location.pathname !== path || messages("user") !== before)
       throw Error("The composer changed. Check the draft.");
+    const text = Prism.prompt(index, total) + "\nRead the complete attached transcript file.";
     insert(box, text);
     const button = await waitFor(
       () => {
@@ -78,10 +130,10 @@
     const normalized = (s) => s.replace(/\s+/g, " ").trim();
     if (
       normalized(draft(box)) !== normalized(text) ||
-      (name && !root.textContent.includes(name)) ||
+      !attached(box, name) ||
       editor() !== box ||
       messages("user") !== before ||
-      (conversation && location.pathname !== conversation)
+      location.pathname !== path
     )
       throw Error("The draft changed. Check it before sending.");
     button.click();

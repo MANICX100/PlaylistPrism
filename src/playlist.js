@@ -8,7 +8,7 @@
   }
   const browse = () => document.querySelector('ytd-browse[page-subtype="playlist"]:not([hidden])');
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  let mounted, job, request, archive;
+  let mounted, job, request, archive, downloadStatus;
   const panel = document.createElement("aside");
   panel.id = "playlistprism";
   panel.setAttribute("aria-label", "PlaylistPrism");
@@ -29,6 +29,7 @@
   }
   function reset() {
     archive = null;
+    downloadStatus = "";
     panel.classList.remove("prism-expanded");
     panel.replaceChildren();
     const star = control("Summarize with ChatGPT", begin);
@@ -43,8 +44,21 @@
     message.setAttribute("role", "status");
     return message;
   }
+  async function autoSave(batches, ask) {
+    const blob = new Blob(batches, { type: "text/plain;charset=utf-8" });
+    if (api.runtime.getURL("").startsWith("moz-extension:")) return ask({ action: "save", blob });
+    const url = URL.createObjectURL(blob);
+    try {
+      return await ask({ action: "save", url });
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
   function save() {
-    const href = URL.createObjectURL(new Blob([archive], { type: "text/plain;charset=utf-8" }));
+    const text = Array.isArray(archive)
+      ? archive.map((data, i) => Prism.prompt(i + 1, archive.length) + "\n\n" + data).join("\n")
+      : archive;
+    const href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
     const link = document.createElement("a");
     link.download = "playlistprism.txt";
     link.href = href;
@@ -53,6 +67,7 @@
   }
   function done(title, detail) {
     card(title, detail);
+    if (downloadStatus) element("p", downloadStatus);
     const actions = element("div", "");
     control("Close", reset, actions);
     if (archive) control("Save transcripts", save, actions);
@@ -133,7 +148,7 @@
     if (!(await api.storage.local.get("approved")).approved) {
       card(
         "Read this playlist?",
-        "PlaylistPrism opens videos in muted tabs, which may affect watch history. It sends titles, links and full captions, including Watch Later entries, to a new chat on ChatGPT.com. Your account limits apply.",
+        "PlaylistPrism opens videos in muted tabs, which may affect watch history. It overwrites playlistprism.txt in Downloads and sends titles, links and full captions, including Watch Later entries, to a new chat on ChatGPT.com. Your account limits apply.",
       );
       const actions = element("div", "");
       control("Cancel", reset, actions);
@@ -211,9 +226,17 @@
         bar.value = row.index;
       }
       const batches = Prism.batches(rows);
-      archive = batches.map((data, i) => Prism.prompt(i + 1, batches.length) + "\n\n" + data).join("\n");
+      archive = batches;
       if (failed === rows.length)
-        throw Error("No transcripts were available. Nothing was sent. Save the report for details.");
+        throw Error(
+          "No transcripts were available. Nothing was sent. Save the report for details.",
+        );
+      status.textContent = "Saving playlistprism.txt…";
+      const download = await autoSave(batches, ask);
+      if (job !== active) return;
+      downloadStatus = download.saved
+        ? "Saved playlistprism.txt in Downloads."
+        : "Couldn’t confirm the download. Use Save transcripts for a copy.";
       for (let i = 0; i < batches.length; i++) {
         status.textContent =
           "Sending batch " + (i + 1) + " of " + batches.length + " · Keep both tabs open";

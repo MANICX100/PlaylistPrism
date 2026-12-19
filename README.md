@@ -7,17 +7,17 @@
 [![Bun](https://img.shields.io/badge/build-Bun-222)](#development)
 [![Downloads](https://img.shields.io/github/downloads/MANICX100/PlaylistPrism/total)](https://github.com/MANICX100/PlaylistPrism/releases)
 
-Turn a YouTube playlist or [Watch Later](https://www.youtube.com/playlist?list=WL) into a conversation on ChatGPT.com. The extension asks for a linked summary of each video, software and packages actually used, separate mentions, and a comparison of each speaker’s take on shared topics.
+Turn a YouTube playlist or [Watch Later](https://www.youtube.com/playlist?list=WL) into a conversation on ChatGPT.com. PlaylistPrism saves the transcripts to **Downloads/playlistprism.txt**, attaches the text to a new chat and automatically submits a summary request. The prompt asks for a linked summary of each video, software and packages actually used, separate mentions, and a comparison of each speaker’s take on shared topics.
 
 **Preview.** Both browser packages passed automated tests with simulated sites. A live test confirmed that YouTube exposed transcripts on two public videos. A traffic check interrupted the full public playlist test. Signed-in Watch Later and live ChatGPT submission remain unverified.
 
 ## Install
 
-1. Download the [Chrome and Vivaldi ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.1/PlaylistPrism-chrome.zip) or [Firefox ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.1/PlaylistPrism-firefox.zip) and extract it into a dedicated folder.
+1. Download the [Chrome and Vivaldi ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.2/PlaylistPrism-chrome.zip) or [Firefox ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.1.2/PlaylistPrism-firefox.zip) and extract it into a dedicated folder.
 2. **Chrome and Vivaldi** — Visit `chrome://extensions` or `vivaldi://extensions`, enable Developer mode, choose **Load unpacked** and select the folder containing `manifest.json`.
 3. **Firefox** — Visit `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `manifest.json`. This unsigned preview must be reloaded after restarting Firefox.
 
-These are desktop browser extensions. No OS-specific installer, companion process, OpenAI API key or API credits are required.
+When upgrading, replace the files in the existing extension folder, reload the extension and allow the new **Downloads** permission. Refresh open YouTube tabs. No companion process, OpenAI API key or API credits are required.
 
 ## Summarize a playlist
 
@@ -30,9 +30,11 @@ Review the first-use disclosure and choose **Allow and start**. Future clicks st
 
 Keep the playlist and new chat open. The extension scrolls through the list, visits each unique linked video in a temporary muted tab and reads the available timestamped segments from [Show transcript](https://support.google.com/youtube/answer/15930243). Opening videos may affect your watch history. It reuses captions for duplicate entries while keeping their positions. Unavailable entries are marked. If every entry fails, nothing is sent.
 
-Small batches go into the message body. Larger batches use text attachments when available. Oversized transcripts are divided into numbered parts without dropping text. Between batches, the extension waits for the ChatGPT interface to finish responding. **Sent** confirms submission only. Model context, file handling, conversation length and [account limits](https://help.openai.com/en/articles/8555545-uploading-files-audio-and-videos-to-chatgpt) can affect coverage. Check the returned video numbers and any package names against the source.
+**Each completed collection with captions replaces `playlistprism.txt` in your browser’s default download folder.** Move or rename the previous file first if you want to keep it. This UTF-8 file contains one JSON record per line, including timestamps, titles, links and availability. It stays on disk even if ChatGPT fails. A blocked or empty collection leaves your previous download alone.
 
-Use **Cancel** on YouTube to stop. Already transmitted data remains in ChatGPT. After collection, **Save transcripts** downloads the prompts and data for local review or manual recovery. Closing the panel or leaving the playlist discards the in-memory copy. If a batch fails, check the conversation before resending to avoid duplicates.
+ChatGPT receives the same data as a text attachment, even for a short playlist. Larger collections use numbered files and a separate summary prompt per batch. PlaylistPrism waits for the attachment and an enabled Send button before submitting, then waits for the reply before continuing. **Sent** confirms submission only. Model context, file handling, conversation length and [account limits](https://help.openai.com/en/articles/8555545-uploading-files-audio-and-videos-to-chatgpt) can affect coverage. Check the returned video numbers and any package names against the source.
+
+Use **Cancel** on YouTube to stop. Already transmitted data remains in ChatGPT. **Save transcripts** downloads an additional copy with the prompts for manual recovery. Closing the panel or leaving the playlist discards the in-memory copy. If a batch fails, check the conversation before resending to avoid duplicates.
 
 ## Privacy and limits
 
