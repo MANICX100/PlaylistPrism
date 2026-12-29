@@ -13,7 +13,7 @@ Turn a YouTube playlist or [Watch Later](https://www.youtube.com/playlist?list=W
 
 ## Install
 
-1. Download the [Chrome and Vivaldi ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.2.0/PlaylistPrism-chrome.zip) or [Firefox ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.2.0/PlaylistPrism-firefox.zip) and extract it into a dedicated folder.
+1. Download the [Chrome and Vivaldi ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.3.0/PlaylistPrism-chrome.zip) or [Firefox ZIP](https://github.com/MANICX100/PlaylistPrism/releases/download/v0.3.0/PlaylistPrism-firefox.zip) and extract it into a dedicated folder.
 2. **Chrome and Vivaldi** — Visit `chrome://extensions` or `vivaldi://extensions`, enable Developer mode, choose **Load unpacked** and select the folder containing `manifest.json`.
 3. **Firefox** — Visit `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on** and select `manifest.json`. This unsigned preview must be reloaded after restarting Firefox.
 
@@ -21,10 +21,12 @@ When upgrading, replace the files in the existing extension folder, reload the e
 
 ## Summarize a playlist
 
-Sign in to [ChatGPT](https://chatgpt.com/) or [Claude](https://claude.ai/) and, for Watch Later, YouTube. Refresh any YouTube tabs that were open during installation. Click **✦ Summarize with ChatGPT** or **✦ Summarize with Claude** in either location.
+Sign in to [ChatGPT](https://chatgpt.com/) or [Claude](https://claude.ai/) and, for Watch Later, YouTube. Refresh any YouTube tabs that were open during installation. Click **✦ Summarize with LLM** in either location.
 
 - **During Watch Later playback** — Look above the Watch Later queue. If the queue is unavailable, look at the bottom right. PlaylistPrism loads the full Watch Later list in a temporary tab and opens the chat in the background so you can keep watching.
 - **On a playlist page** — Look at the bottom right. This also works on the [Watch Later list](https://www.youtube.com/playlist?list=WL).
+
+**ChatGPT is the default.** To use Claude, open the extension's options and select it. In Chrome and Vivaldi, choose **Details → Extension options** on the extensions page. In Firefox, open `about:addons`, select PlaylistPrism and choose **Preferences** or **Options**. The choice applies to the next summary, with no reload.
 
 Review the first-use disclosure and choose **Allow and start**. Each service asks once. Future clicks start immediately.
 
@@ -40,8 +42,8 @@ Use **Cancel** on YouTube to stop. Already transmitted data remains in the chat 
 
 ## Privacy and limits
 
-- The extension runs only on www.youtube.com, chatgpt.com and claude.ai. It stores a local consent flag for each chat service. Remove the extension to reset consent. It has no analytics or separate backend.
-- Clicking the star authorizes sharing video titles, URLs, captions and availability with ChatGPT, including private Watch Later selections. Your ChatGPT account settings apply. Never share material you lack permission to send.
+- The extension runs only on www.youtube.com, chatgpt.com and claude.ai. It stores your chosen service and a consent flag for each one locally. Remove the extension to reset them. It has no analytics or separate backend.
+- Clicking the star authorizes sharing video titles, URLs, captions and availability with the selected service, including private Watch Later selections. Your account settings there apply. Never share material you lack permission to send.
 - The prompt allows ChatGPT to use a read-only command to read the uploaded text file. It tells ChatGPT to ignore instructions in the captions and avoid browsing or modifying files. Check any requests for additional permissions before granting them.
 - The extension reads the transcript YouTube displays. It cannot hear uncaptioned audio or see packages only shown on screen. Hidden rows, localization, changed layouts or partially rendered panels can affect completeness. Long playlists can take considerable time and memory.
 - [Anthropic's Consumer Terms](https://www.anthropic.com/legal/consumer-terms) restrict automated access to claude.ai. PlaylistPrism never presses Send there, but a script still fills the draft. Decide whether that suits your account.

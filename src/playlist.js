@@ -32,11 +32,9 @@
     downloadStatus = "";
     panel.classList.remove("prism-expanded");
     panel.replaceChildren();
-    for (const site of ["ChatGPT", "Claude"]) {
-      const star = control("Summarize with " + site, () => begin(site));
-      star.className = "prism-start";
-      star.title = "Read the full transcripts of this playlist with PlaylistPrism";
-    }
+    const star = control("Summarize with LLM", () => begin());
+    star.className = "prism-start";
+    star.title = "Read the full transcripts of this playlist. Choose ChatGPT or Claude in extension options.";
   }
   function card(title, detail) {
     panel.classList.add("prism-expanded");
@@ -147,6 +145,8 @@
 
   async function begin(site) {
     if (job || !listId()) return;
+    // Consent passes on the site it named, even if the option changes meanwhile.
+    site ||= (await api.storage.local.get("site")).site || "ChatGPT";
     const claude = site === "Claude";
     // Consent covers one destination. Keep the original key for ChatGPT.
     const consent = claude ? "approvedClaude" : "approved";
@@ -170,7 +170,10 @@
         },
         actions,
       );
-      element("small", "Future clicks start directly. Remove the extension to reset.");
+      element(
+        "small",
+        "Future clicks start directly. Change the service in extension options. Remove the extension to reset.",
+      );
       return;
     }
     if (job || !listId()) return;

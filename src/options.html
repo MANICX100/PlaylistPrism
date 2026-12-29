@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>PlaylistPrism options</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+    }
+    body {
+      margin: 20px;
+      font:
+        14px/1.5 Roboto,
+        Arial,
+        sans-serif;
+    }
+    fieldset {
+      border: 0;
+      padding: 0;
+    }
+    legend {
+      font-weight: 600;
+    }
+    label {
+      display: block;
+      margin-top: 8px;
+    }
+  </style>
+  <fieldset disabled>
+    <legend>Summarize with</legend>
+    <label><input type="radio" name="site" value="ChatGPT" /> ChatGPT · submits automatically</label>
+    <label><input type="radio" name="site" value="Claude" /> Claude · prepares a draft and you press Send</label>
+  </fieldset>
+  <p role="status"></p>
+  <script src="options.js"></script>
+</html>

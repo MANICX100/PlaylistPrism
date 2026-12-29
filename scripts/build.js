@@ -2,7 +2,12 @@ import { mkdir, copyFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const source = await Bun.file("src/manifest.json").json();
-const files = ["background.js", ...source.content_scripts.flatMap((s) => [...s.js, ...(s.css || [])])];
+const files = [
+  "background.js",
+  "options.html",
+  "options.js",
+  ...source.content_scripts.flatMap((s) => [...s.js, ...(s.css || [])]),
+];
 for (const target of ["chrome", "firefox"]) {
   const manifest = structuredClone(source);
   if (target === "firefox") {

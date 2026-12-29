@@ -8,12 +8,27 @@ const gecko = process.argv.includes("--firefox");
 const faults = process.argv.includes("--claude-faults");
 const claude = faults || process.argv.includes("--claude");
 const dir = resolve("dist", gecko ? "firefox" : "chrome");
+const uuid = crypto.randomUUID();
 const port = 20000 + Math.floor(Math.random() * 30000);
 const temp = await mkdtemp(resolve(tmpdir(), "playlistprism-"));
 const downloads = resolve(temp, "downloads");
 const transcript = resolve(downloads, "playlistprism.txt");
 const profile = resolve(temp, "profile");
-let browser;
+let browser, socket;
+let command = 0;
+function bidi(method, params) {
+  const id = ++command;
+  return new Promise((ok, fail) => {
+    const timer = setTimeout(() => fail(Error(method + " timed out")), 15000);
+    socket.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.id !== id) return;
+      clearTimeout(timer);
+      msg.error ? fail(Error(msg.message)) : ok(msg.result);
+    };
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+}
 try {
   await mkdir(downloads);
   await Bun.write(transcript, "previous download");
@@ -26,7 +41,13 @@ try {
   browser = gecko
     ? await firefox.launchPersistentContext("", {
         headless: true,
-        firefoxUserPrefs: { "browser.download.folderList": 2, "browser.download.dir": downloads },
+        firefoxUserPrefs: {
+          "browser.download.folderList": 2,
+          "browser.download.dir": downloads,
+          "extensions.webextensions.uuids": JSON.stringify({
+            "playlistprism@manicx100.github.io": uuid,
+          }),
+        },
         args: ["--remote-debugging-port", String(port)],
       })
     : await chromium.launchPersistentContext(profile, {
@@ -43,27 +64,13 @@ try {
     await cdp.detach();
   }
   if (gecko) {
-    const socket = new WebSocket("ws://127.0.0.1:" + port + "/session");
-    try {
-      await new Promise((ok, fail) => {
-        socket.onopen = ok;
-        socket.onerror = () => fail(Error("BiDi unavailable"));
-      });
-      for (const [id, method, params] of [
-        [1, "session.new", { capabilities: {} }],
-        [2, "webExtension.install", { extensionData: { type: "path", path: dir } }],
-      ]) {
-        await new Promise((ok, fail) => {
-          socket.onmessage = (event) => {
-            const msg = JSON.parse(event.data);
-            if (msg.id === id) msg.error ? fail(Error(msg.message)) : ok();
-          };
-          socket.send(JSON.stringify({ id, method, params }));
-        });
-      }
-    } finally {
-      socket.close();
-    }
+    socket = new WebSocket("ws://127.0.0.1:" + port + "/session");
+    await new Promise((ok, fail) => {
+      socket.onopen = ok;
+      socket.onerror = () => fail(Error("BiDi unavailable"));
+    });
+    await bidi("session.new", { capabilities: {} });
+    await bidi("webExtension.install", { extensionData: { type: "path", path: dir } });
   }
   const messages = [];
   const files = [];
@@ -218,8 +225,56 @@ try {
     await page.locator("ytd-browse[page-subtype=playlist]").first().waitFor({ state: "attached" });
   }
   const panel = page.locator("#playlistprism");
+  // Select the service through the packaged options page. Runs inside that page.
+  async function choose(site) {
+    const ready = async (test) => {
+      for (let i = 0; i < 50 && !test(); i++) await new Promise((ok) => setTimeout(ok, 100));
+      if (!test()) throw Error("Options page did not respond.");
+    };
+    await ready(() => document.querySelector("fieldset:enabled"));
+    const current = document.querySelector("input:checked").value;
+    if (site) {
+      document.querySelector('[value="' + site + '"]').click();
+      await ready(() => /Saved/.test(document.querySelector("p").textContent));
+    }
+    return current;
+  }
+  async function select(site, previous) {
+    if (gecko) {
+      // Playwright cannot follow Firefox into an extension page.
+      const { context } = await bidi("browsingContext.create", { type: "tab", background: true });
+      for (const [next, expected] of [
+        [site, previous],
+        [null, site],
+      ]) {
+        await bidi("browsingContext.navigate", {
+          context,
+          url: "moz-extension://" + uuid + "/options.html",
+          wait: "complete",
+        });
+        const { result, exceptionDetails } = await bidi("script.evaluate", {
+          expression: "(" + choose + ")(" + JSON.stringify(next) + ")",
+          target: { context },
+          awaitPromise: true,
+        });
+        assert.equal(result?.value, expected, exceptionDetails?.text);
+      }
+      await bidi("browsingContext.close", { context });
+      return;
+    }
+    const worker = browser.serviceWorkers()[0] || (await browser.waitForEvent("serviceworker"));
+    const options = await browser.newPage();
+    const url = worker.url().replace("background.js", "options.html");
+    await options.goto(url);
+    assert.equal(await options.evaluate(choose, site), previous);
+    await options.goto(url);
+    assert.equal(await options.evaluate(choose, null), site);
+    await options.close();
+  }
+  await panel.getByText("Summarize with LLM").waitFor();
+  assert.equal(await panel.getByRole("button").count(), 1);
   if (claude) {
-    const go = () => panel.getByText("Summarize with Claude").click({ timeout: 10000 });
+    const go = () => panel.getByText("Summarize with LLM").click({ timeout: 10000 });
     const inspect = () =>
       browser
         .pages()
@@ -230,6 +285,7 @@ try {
           contents: window.contents,
           text: document.querySelector(".ProseMirror")?.innerText,
         }));
+    await select("Claude", "ChatGPT");
     const begin = performance.now();
     await go();
     await panel.getByText(/Claude\.ai.*You press Send/).waitFor();
@@ -251,9 +307,17 @@ try {
 
     if (!faults) {
       // Approval for Claude must not authorize ChatGPT.
-      await panel.getByText("Summarize with ChatGPT").click();
+      await select("ChatGPT", "Claude");
+      await go();
       await panel.getByText(/new chat on ChatGPT\.com/).waitFor();
+      // A later option change must not redirect the approval on screen.
+      await select("Claude", "ChatGPT");
+      await panel.getByText("Allow and start").click();
+      await panel.getByText(/Reading 1/).waitFor();
       await panel.getByText("Cancel").click();
+      await panel.getByText(/remains in ChatGPT/).waitFor();
+      await panel.getByText("Close").click();
+      for (let i = 0; i < 50 && browser.pages().length > 1; i++) await Bun.sleep(100);
       assert.equal(browser.pages().length, 1);
     }
     if (faults)
@@ -298,13 +362,14 @@ try {
       assert.equal(messages.length, 0);
       console.log("Claude cancellation and playback passed");
     }
+    socket?.close();
     await browser.close();
     await rm(temp, { recursive: true, force: true });
     process.exit();
   }
   if (process.env.SHOT) await panel.screenshot({ path: process.env.SHOT });
   const start = performance.now();
-  await panel.getByText("Summarize with ChatGPT").click({ timeout: 10000 });
+  await panel.getByText("Summarize with LLM").click({ timeout: 10000 });
   await panel.getByText("Allow and start").click({ timeout: 5000 });
   let last = "";
   for (let i = 0; i < (live ? 600 : 70); i++) {
@@ -368,7 +433,7 @@ try {
     await counts();
     for (let i = 0; i < 4; i++) {
       await panel.getByText("Close").click();
-      await panel.getByText("Summarize with ChatGPT").click();
+      await panel.getByText("Summarize with LLM").click();
       await panel.getByText(/Reading 1/).waitFor();
       await panel.getByText("Cancel").click();
       await Bun.sleep(500);
@@ -378,7 +443,7 @@ try {
     await cdp?.detach();
     blocked = true;
     await panel.getByText("Close").click();
-    await panel.getByText("Summarize with ChatGPT").click();
+    await panel.getByText("Summarize with LLM").click();
     await panel.getByText(/traffic check/).waitFor({ timeout: 10000 });
     assert.equal(messages.length, 2);
     assert.equal(browser.pages().length, 1);
@@ -401,7 +466,7 @@ try {
     assert.equal(await panel.count(), 1);
     const before = reads;
     const watchStart = performance.now();
-    await panel.getByText("Summarize with ChatGPT").click();
+    await panel.getByText("Summarize with LLM").click();
     await panel.getByText(/Reading 1/).waitFor({ timeout: 15000 });
     await navigate("/watch?v=12345678901&list=WL&index=2");
     await panel.getByText("Sent to a new ChatGPT tab").waitFor({ timeout: 30000 });
@@ -420,7 +485,7 @@ try {
     await browser.pages().at(-1).close();
     await panel.getByText("Close").click();
     const opened = browser.waitForEvent("page", { timeout: 5000 });
-    await panel.getByText("Summarize with ChatGPT").click();
+    await panel.getByText("Summarize with LLM").click();
     const helper = await opened;
     const closed = helper.waitForEvent("close", { timeout: 5000 });
     await panel.getByText("Cancel").click();
@@ -431,7 +496,7 @@ try {
 
     unavailable = true;
     await panel.getByText("Close").click();
-    await panel.getByText("Summarize with ChatGPT").click();
+    await panel.getByText("Summarize with LLM").click();
     await panel.getByText(/No transcripts were available/).waitFor();
     assert.equal(browser.pages().length, 1);
     assert.equal(await Bun.file(transcript).text(), files[2].contents);
@@ -440,7 +505,7 @@ try {
     existingDraft = true;
     await Bun.write(transcript, "old transcript");
     await panel.getByText("Close").click();
-    await panel.getByText("Summarize with ChatGPT").click();
+    await panel.getByText("Summarize with LLM").click();
     await panel.getByText(/already has a draft/).waitFor();
     assert.equal(messages.length, 3);
     assert.equal(await browser.pages().at(-1).locator(".ProseMirror").innerText(), "My draft");
@@ -448,6 +513,7 @@ try {
     console.log("Empty collection and existing draft passed");
   }
 } finally {
+  socket?.close();
   await browser?.close();
   await rm(temp, { recursive: true, force: true });
 }

@@ -1,5 +1,13 @@
 # Preview verification
 
+## Single button and service option in 0.3.0
+
+One **Summarize with LLM** button replaces the two service buttons. The service comes from the options page, with ChatGPT as the default. Browser tests in Chromium and Firefox check that one button appears, that the unset option shows ChatGPT, that a choice survives a page reload and applies without reloading YouTube, that consent stays separate for each service, and that changing the option while a consent card is open does not redirect the approval. All six suites passed. The live sites were not retested, and the submission and draft code is unchanged.
+
+The options page has one listener, which ends with the page. Each click adds one read of extension storage. Four cancellations left 44 nodes and 20 listeners after garbage collection in both 0.2.0 and 0.3.0.
+
+On the simulated playlist, Chromium playback took 6.69 s before and 6.67–6.68 s after. Firefox took 10.29 → 10.21–10.27 s for the playlist and 6.75 → 6.76–6.78 s for playback. Claude drafts were ready in 7.96 → 7.89–7.92 s and 8.14 → 8.01–8.07 s. The later suites ran in parallel, and these differences are smaller than the polling intervals. Three interleaved JSONL benchmark runs gave in-process medians of 0.025–0.042, 0.114–0.219 and 0.718–0.840 ms before and 0.025–0.029, 0.081–0.132 and 0.699–0.818 ms after for 1, 10 and 100 entries. Peak RSS was 140,456–143,748 KiB before and 119,728–146,608 KiB after. The batching code is unchanged. The options page adds 1,000 bytes to the Chrome ZIP and 999 to the Firefox ZIP, for 14,402 and 14,503 bytes. The coverage gaps listed at the end still apply.
+
 ## Claude drafts in 0.2.0
 
 **The Claude flow has not been run on the live site.** Its selectors come from public code that targets claude.ai. Simulated pages in Chromium and Firefox cover separate consent, a delayed editor, an editor replaced during upload, a restored draft, a signed-out visit, an attachment that never appears, cancellation during upload and Watch Later playback. Every case checks that Send was not pressed. The attachment matched the file saved in Downloads, including a collection that ChatGPT receives in two batches.

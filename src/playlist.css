@@ -62,10 +62,6 @@
   gap: 9px;
   padding: 11px 18px 11px 14px;
 }
-#playlistprism:not(.prism-expanded) {
-  justify-items: stretch;
-  gap: 4px;
-}
 #playlistprism .prism-start::before {
   content: "";
   width: 23px;
