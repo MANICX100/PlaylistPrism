@@ -1,5 +1,13 @@
 # Preview verification
 
+## Claude drafts in 0.2.0
+
+**The Claude flow has not been run on the live site.** Its selectors come from public code that targets claude.ai. Simulated pages in Chromium and Firefox cover separate consent, a delayed editor, an editor replaced during upload, a restored draft, a signed-out visit, an attachment that never appears, cancellation during upload and Watch Later playback. Every case checks that Send was not pressed. The attachment matched the file saved in Downloads, including a collection that ChatGPT receives in two batches.
+
+The Claude path reuses the existing port, cancellation and temporary tab ownership. Its waits are bounded and it adds no persistent listeners. Four cancellations left 44 nodes and 20 listeners after garbage collection in both 0.1.3 and 0.2.0.
+
+Three interleaved JSONL benchmark runs on Linux x64 with Bun 1.5.0 gave in-process medians of 0.024–0.026, 0.111–0.123 and 0.700–0.904 ms before and 0.025, 0.114–0.124 and 0.719–0.779 ms after for 1, 10 and 100 entries. Combined harness peak RSS was 135,908–158,468 KiB before and 140,672–156,772 KiB after. These ranges overlap. On the simulated playlist, Chromium took 10.13 s before and after, and playback took 6.69 s before and after. The new code adds 911 bytes to the Chrome ZIP and 913 to the Firefox ZIP, for 13,402 and 13,504 bytes. Repeated builds matched. The coverage gaps listed at the end still apply.
+
 ## Live submission in 0.1.3
 
 On a signed-in Vivaldi profile, 0.1.2 uploaded a file but left the prompt blank. ChatGPT added a parenthesised number to the filename on upload completion. The Send button had a submit type and accessible label but lacked the expected ID and test attributes. A first submission exposed a separate prompt issue. The model declined to read the attachment because of the blanket ban on commands.

@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { strict as assert } from "node:assert";
 const live = process.argv.includes("--live");
 const gecko = process.argv.includes("--firefox");
+const faults = process.argv.includes("--claude-faults");
+const claude = faults || process.argv.includes("--claude");
 const dir = resolve("dist", gecko ? "firefox" : "chrome");
 const port = 20000 + Math.floor(Math.random() * 30000);
 const temp = await mkdtemp(resolve(tmpdir(), "playlistprism-"));
@@ -133,6 +135,41 @@ try {
   </script>`,
     }),
   );
+  let claudeMode = "normal";
+  await browser.route("https://claude.ai/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<nav>Chats</nav><main></main><script>
+    const mode="${claudeMode}";
+    if(mode==="login") history.replaceState(null,"","/login");
+    else setTimeout(()=>{
+      document.querySelector("main").innerHTML=\`<fieldset>
+        <div class="ProseMirror" data-testid="chat-input" contenteditable="true"></div><div id="files"></div>
+        <input type="file" accept="image/*"><input type="file" id="chat-input-file-upload-onpage" data-testid="file-upload" multiple hidden>
+        <button aria-label="Send message">Send</button></fieldset>\`;
+      let box=document.querySelector(".ProseMirror");
+      // A saved draft appears shortly after the editor.
+      if(mode==="draft") setTimeout(()=>{box.textContent="My draft"},300);
+      const listen=()=>box.addEventListener("paste",e=>{
+        e.preventDefault();
+        box.innerText=e.clipboardData.getData("text/plain");
+      });
+      listen();
+      document.querySelector("#chat-input-file-upload-onpage").onchange=async e=>{
+        window.uploads=(window.uploads||0)+1;
+        window.contents=await e.target.files[0].text();
+        box.replaceWith(box=box.cloneNode());
+        listen();
+        const name=e.target.files[0].name;
+        if(mode==="normal") setTimeout(()=>{
+          document.querySelector("#files").innerHTML='<div data-testid="file-thumbnail"><h3>'+name+"</h3></div>";
+        },300);
+      };
+      document.querySelector("button").onclick=()=>{window.sent=true};
+    },300);
+    </script>`,
+    }),
+  );
   if (!live)
     await browser.route("https://www.youtube.com/**", (route) => {
       const url = new URL(route.request().url());
@@ -181,8 +218,93 @@ try {
     await page.locator("ytd-browse[page-subtype=playlist]").first().waitFor({ state: "attached" });
   }
   const panel = page.locator("#playlistprism");
+  if (claude) {
+    const go = () => panel.getByText("Summarize with Claude").click({ timeout: 10000 });
+    const inspect = () =>
+      browser
+        .pages()
+        .at(-1)
+        .evaluate(() => ({
+          sent: window.sent,
+          uploads: window.uploads,
+          contents: window.contents,
+          text: document.querySelector(".ProseMirror")?.innerText,
+        }));
+    const begin = performance.now();
+    await go();
+    await panel.getByText(/Claude\.ai.*You press Send/).waitFor();
+    await panel.getByText("Allow and start").click();
+    await panel.getByText("Ready in Claude").waitFor({ timeout: 40000 });
+    console.log("Claude draft ready", Math.round(performance.now() - begin), "ms");
+    assert.match(await panel.innerText(), /press Send\. 2 transcripts · 1 unavailable/);
+    let state = await inspect();
+    assert.equal(new URL(browser.pages().at(-1).url()).pathname, "/new");
+    assert.equal(state.sent, undefined);
+    assert.equal(state.uploads, 1);
+    // One file holds the data that ChatGPT would receive in two batches.
+    assert.equal(state.contents, await Bun.file(transcript).text());
+    assert.ok(state.contents.length > 64000);
+    assert.match(state.text, /batch 1 of 1/);
+    assert.match(state.text, /Finish with a cross-video comparison/);
+    await browser.pages().at(-1).close();
+    await panel.getByText("Close").click();
+
+    if (!faults) {
+      // Approval for Claude must not authorize ChatGPT.
+      await panel.getByText("Summarize with ChatGPT").click();
+      await panel.getByText(/new chat on ChatGPT\.com/).waitFor();
+      await panel.getByText("Cancel").click();
+      assert.equal(browser.pages().length, 1);
+    }
+    if (faults)
+      for (const [mode, message, text, uploads] of [
+        ["draft", /already has a draft/, "My draft", undefined],
+        ["login", /Sign in to Claude/, undefined, undefined],
+        ["nochip", /Couldn’t confirm the attachment/, /^Summarise/, 1],
+      ]) {
+        claudeMode = mode;
+        await go();
+        await panel.getByText(message).waitFor({ timeout: 60000 });
+        state = await inspect();
+        assert.equal(state.sent, undefined);
+        assert.equal(state.uploads, uploads);
+        if (text instanceof RegExp) assert.match(state.text, text);
+        else assert.equal(state.text, text);
+        console.log("Claude", mode, "passed");
+        await browser.pages().at(-1).close();
+        await panel.getByText("Close").click();
+      }
+
+    if (!faults) {
+      claudeMode = "nochip";
+      await go();
+      await panel.getByText(/Preparing the draft/).waitFor({ timeout: 40000 });
+      for (let i = 0; i < 40 && !(await inspect()).uploads; i++) await Bun.sleep(100);
+      assert.equal((await inspect()).uploads, 1);
+      await panel.getByText("Cancel").click();
+      await Bun.sleep(1000);
+      state = await inspect();
+      assert.equal(state.text, "");
+      assert.equal(state.sent, undefined);
+      await browser.pages().at(-1).close();
+
+      // Playback keeps the reader in place while the draft is prepared.
+      claudeMode = "normal";
+      await page.goto("https://www.youtube.com/watch?v=abcdefghijk&list=WL&index=1");
+      await go();
+      await panel.getByText("Ready in Claude").waitFor({ timeout: 40000 });
+      assert.equal(await page.evaluate(() => window.pauses), 0);
+      assert.equal((await inspect()).sent, undefined);
+      assert.equal(messages.length, 0);
+      console.log("Claude cancellation and playback passed");
+    }
+    await browser.close();
+    await rm(temp, { recursive: true, force: true });
+    process.exit();
+  }
+  if (process.env.SHOT) await panel.screenshot({ path: process.env.SHOT });
   const start = performance.now();
-  await panel.locator("button").click({ timeout: 10000 });
+  await panel.getByText("Summarize with ChatGPT").click({ timeout: 10000 });
   await panel.getByText("Allow and start").click({ timeout: 5000 });
   let last = "";
   for (let i = 0; i < (live ? 600 : 70); i++) {
@@ -246,7 +368,7 @@ try {
     await counts();
     for (let i = 0; i < 4; i++) {
       await panel.getByText("Close").click();
-      await panel.locator("button").click();
+      await panel.getByText("Summarize with ChatGPT").click();
       await panel.getByText(/Reading 1/).waitFor();
       await panel.getByText("Cancel").click();
       await Bun.sleep(500);
@@ -256,7 +378,7 @@ try {
     await cdp?.detach();
     blocked = true;
     await panel.getByText("Close").click();
-    await panel.locator("button").click();
+    await panel.getByText("Summarize with ChatGPT").click();
     await panel.getByText(/traffic check/).waitFor({ timeout: 10000 });
     assert.equal(messages.length, 2);
     assert.equal(browser.pages().length, 1);
@@ -279,7 +401,7 @@ try {
     assert.equal(await panel.count(), 1);
     const before = reads;
     const watchStart = performance.now();
-    await panel.locator("button").click();
+    await panel.getByText("Summarize with ChatGPT").click();
     await panel.getByText(/Reading 1/).waitFor({ timeout: 15000 });
     await navigate("/watch?v=12345678901&list=WL&index=2");
     await panel.getByText("Sent to a new ChatGPT tab").waitFor({ timeout: 30000 });
@@ -298,7 +420,7 @@ try {
     await browser.pages().at(-1).close();
     await panel.getByText("Close").click();
     const opened = browser.waitForEvent("page", { timeout: 5000 });
-    await panel.locator("button").click();
+    await panel.getByText("Summarize with ChatGPT").click();
     const helper = await opened;
     const closed = helper.waitForEvent("close", { timeout: 5000 });
     await panel.getByText("Cancel").click();
@@ -309,7 +431,7 @@ try {
 
     unavailable = true;
     await panel.getByText("Close").click();
-    await panel.locator("button").click();
+    await panel.getByText("Summarize with ChatGPT").click();
     await panel.getByText(/No transcripts were available/).waitFor();
     assert.equal(browser.pages().length, 1);
     assert.equal(await Bun.file(transcript).text(), files[2].contents);
@@ -318,7 +440,7 @@ try {
     existingDraft = true;
     await Bun.write(transcript, "old transcript");
     await panel.getByText("Close").click();
-    await panel.locator("button").click();
+    await panel.getByText("Summarize with ChatGPT").click();
     await panel.getByText(/already has a draft/).waitFor();
     assert.equal(messages.length, 3);
     assert.equal(await browser.pages().at(-1).locator(".ProseMirror").innerText(), "My draft");

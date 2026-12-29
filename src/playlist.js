@@ -32,9 +32,11 @@
     downloadStatus = "";
     panel.classList.remove("prism-expanded");
     panel.replaceChildren();
-    const star = control("Summarize with ChatGPT", begin);
-    star.className = "prism-start";
-    star.title = "Read the full transcripts of this playlist with PlaylistPrism";
+    for (const site of ["ChatGPT", "Claude"]) {
+      const star = control("Summarize with " + site, () => begin(site));
+      star.className = "prism-start";
+      star.title = "Read the full transcripts of this playlist with PlaylistPrism";
+    }
   }
   function card(title, detail) {
     panel.classList.add("prism-expanded");
@@ -143,12 +145,19 @@
     }
   }
 
-  async function begin() {
+  async function begin(site) {
     if (job || !listId()) return;
-    if (!(await api.storage.local.get("approved")).approved) {
+    const claude = site === "Claude";
+    // Consent covers one destination. Keep the original key for ChatGPT.
+    const consent = claude ? "approvedClaude" : "approved";
+    if (!(await api.storage.local.get(consent))[consent]) {
       card(
         "Read this playlist?",
-        "PlaylistPrism opens videos in muted tabs, which may affect watch history. It overwrites playlistprism.txt in Downloads and sends titles, links and full captions, including Watch Later entries, to a new chat on ChatGPT.com. Your account limits apply.",
+        "PlaylistPrism opens videos in muted tabs, which may affect watch history. It overwrites playlistprism.txt in Downloads and sends titles, links and full captions, including Watch Later entries, to a new chat on " +
+          (claude
+            ? "Claude.ai. The draft and file are uploaded for you to review. You press Send. "
+            : "ChatGPT.com. ") +
+          "Your account limits apply.",
       );
       const actions = element("div", "");
       control("Cancel", reset, actions);
@@ -156,12 +165,12 @@
         "Allow and start",
         async () => {
           const playlist = mounted;
-          await api.storage.local.set({ approved: true });
-          if (mounted === playlist) begin();
+          await api.storage.local.set({ [consent]: true });
+          if (mounted === playlist) begin(site);
         },
         actions,
       );
-      element("small", "Future clicks send directly. Remove the extension to reset.");
+      element("small", "Future clicks start directly. Remove the extension to reset.");
       return;
     }
     if (job || !listId()) return;
@@ -193,7 +202,7 @@
       "Cancel",
       () => {
         stop();
-        done("Stopped", "Previously submitted batches remain in ChatGPT.");
+        done("Stopped", "Anything already sent or drafted remains in " + site + ".");
       },
       actions,
     );
@@ -237,6 +246,23 @@
       downloadStatus = download.saved
         ? "Saved playlistprism.txt in Downloads."
         : "Couldn’t confirm the download. Use Save transcripts for a copy.";
+      if (claude) {
+        status.textContent = "Preparing the draft in Claude · Keep both tabs open";
+        const result = await ask({ action: "send", site, watching, batch: batches.join("") });
+        if (!result.ready) throw Error(result.error || "Check Claude.");
+        if (job === active)
+          done(
+            "Ready in Claude",
+            (result.attached
+              ? "Review the draft in the new tab and press Send. "
+              : "Couldn’t confirm the attachment. Check for playlistprism.txt in the new tab before pressing Send. ") +
+              (rows.length - failed) +
+              " transcripts · " +
+              failed +
+              " unavailable",
+          );
+        return;
+      }
       for (let i = 0; i < batches.length; i++) {
         status.textContent =
           "Sending batch " + (i + 1) + " of " + batches.length + " · Keep both tabs open";

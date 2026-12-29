@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PlaylistPrism",
-  "version": "0.1.3",
-  "description": "Summarize full YouTube playlist and Watch Later transcripts in ChatGPT, comparing viewpoints and identifying software.",
+  "version": "0.2.0",
+  "description": "Summarize full YouTube playlist and Watch Later transcripts in ChatGPT or Claude, comparing viewpoints and identifying software.",
   "permissions": ["storage", "downloads"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
@@ -17,7 +17,7 @@
       "css": ["playlist.css"]
     },
     {
-      "matches": ["https://chatgpt.com/*"],
+      "matches": ["https://chatgpt.com/*", "https://claude.ai/*"],
       "js": ["core.js", "chat.js"]
     }
   ]

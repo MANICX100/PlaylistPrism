@@ -102,7 +102,9 @@ api.runtime.onConnect.addListener((port) => {
     if (msg.action === "send") {
       if (chat === undefined) {
         chat = (await api.tabs.create({ url: "about:blank", active: !msg.watching })).id;
-        await api.tabs.update(chat, { url: "https://chatgpt.com/" });
+        await api.tabs.update(chat, {
+          url: msg.site === "Claude" ? "https://claude.ai/new" : "https://chatgpt.com/",
+        });
       }
       return await deliver(chat, msg);
     }

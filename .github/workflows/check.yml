@@ -15,5 +15,9 @@ jobs:
       - run: bunx --bun playwright-core install chromium firefox
       - run: bun tests/browser.js
       - run: bun tests/browser.js --firefox
+      - run: bun tests/browser.js --claude
+      - run: bun tests/browser.js --claude --firefox
+      - run: bun tests/browser.js --claude-faults
+      - run: bun tests/browser.js --claude-faults --firefox
       - run: cargo build --locked --release --manifest-path tests/native/Cargo.toml
       - run: bun run bench

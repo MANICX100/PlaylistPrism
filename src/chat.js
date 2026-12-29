@@ -21,6 +21,7 @@
         : "[data-chatgpt-assistant-response][data-final-response]",
     ).length || document.querySelectorAll('[data-message-author-role="' + role + '"]').length;
   const draft = (box) => (box.value ?? box.innerText).trim();
+  const normalized = (s) => s.replace(/\s+/g, " ").trim();
   let cancelled = false,
     conversation,
     next = 1;
@@ -70,6 +71,14 @@
     );
   }
 
+  function choose(input, file) {
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
   function attachmentPresent(box, pattern) {
     const area =
       box.closest("form") ||
@@ -108,15 +117,8 @@
       throw Error("ChatGPT already has a transcript attached. Left it untouched.");
     const file = new File([batch], stem + ".txt", { type: "text/plain" });
     const input = fileInput(box);
-    if (input) {
-      const transfer = new DataTransfer();
-      transfer.items.add(file);
-      input.files = transfer.files;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-    } else {
-      paste(box, file);
-    }
+    if (input) choose(input, file);
+    else paste(box, file);
     // Uploads can remount the composer. Read the current editor and chip together.
     box = await waitFor(
       () => {
@@ -138,7 +140,6 @@
       30000,
       "Check the ChatGPT draft and send manually.",
     );
-    const normalized = (s) => s.replace(/\s+/g, " ").trim();
     if (
       normalized(draft(box)) !== normalized(text) ||
       !attachmentPresent(box, pattern) ||
@@ -178,10 +179,60 @@
     return { sent: true };
   }
 
+  // Claude gets one reviewable draft. The user presses Send.
+  async function prepare({ batch }) {
+    const name = "playlistprism.txt";
+    let box,
+      since = 0;
+    // Startup can replace the editor or restore a saved draft. Wait for it to settle.
+    await waitFor(
+      () => {
+        if (/^\/(login|logout)/.test(location.pathname)) throw Error("Sign in to Claude and try again.");
+        const current = editor();
+        if (!current || current !== box) {
+          box = current;
+          since = Date.now();
+        }
+        return box && Date.now() - since >= 1000;
+      },
+      60000,
+      "Claude's message editor did not load. Check the tab and sign-in.",
+    );
+    if (location.pathname !== "/new" || draft(box) || visible('[data-testid="file-thumbnail"]'))
+      throw Error("Claude already has a draft or conversation. Left it untouched.");
+    const mentions = () =>
+      document.body.innerText.split(name).length +
+      document.querySelectorAll(
+        ["title", "aria-label", "alt", "data-testid"].map((a) => `[${a}*="${name}"]`).join(),
+      ).length;
+    const before = mentions();
+    const file = new File([batch], name, { type: "text/plain" });
+    const input =
+      document.querySelector("input#chat-input-file-upload-onpage:enabled") ||
+      document.querySelector('input[type="file"][data-testid="file-upload"]:enabled') ||
+      fileInput(box);
+    if (input) choose(input, file);
+    else paste(box, file);
+    const attached = await waitFor(() => mentions() > before, 30000, "unconfirmed").catch((e) => {
+      if (cancelled) throw e;
+    });
+    box = editor();
+    if (!box || draft(box) || location.pathname !== "/new")
+      throw Error("The Claude composer changed. Check the draft.");
+    const text = Prism.prompt(1, 1);
+    insert(box, text);
+    await waitFor(
+      () => normalized(draft(editor() || box)) === normalized(text),
+      3000,
+      "Claude did not accept the complete prompt. Check the draft.",
+    );
+    return { ready: true, attached: !!attached };
+  }
+
   api.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.action === "cancel") cancelled = true;
     if (msg.action !== "send") return;
-    send(msg).then(reply, (e) => reply({ error: e.message }));
+    (location.hostname === "claude.ai" ? prepare : send)(msg).then(reply, (e) => reply({ error: e.message }));
     return true;
   });
 })();
